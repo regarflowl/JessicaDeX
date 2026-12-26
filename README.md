@@ -1,238 +1,132 @@
-> [!WARNING]
-> **This GitHub repo (<https://github.com/Genymobile/scrcpy>) is the only official
-source for the project. Do not download releases from random websites, even if
-their name contains `scrcpy`.**
+# scrcpy-dex
 
-# scrcpy (v5.2)
+**Native Samsung DeX over USB for rooted One UI 9.0 (Android 17) devices — powered by [scrcpy](https://github.com/Genymobile/scrcpy).**
 
-<img src="app/data/scrcpy.svg" width="128" height="128" alt="scrcpy" align="right" />
+`scrcpy-dex` is a minimal, rebase-friendly fork of `scrcpy` v5.2 that launches Samsung's **native DeX / Android 17 Desktop Windowing environment** (`Task(Desk)` + `FREEFORM` multi-window + `DexTaskbarWindow`) on a trusted virtual display over a regular USB cable — no HDMI adapter, no custom Android launcher APK, and no display-out hardware required.
 
-_pronounced "**scr**een **c**o**py**"_
+---
 
-This application mirrors Android devices (video and audio) connected via USB or
-[TCP/IP](doc/connection.md#tcpip-wireless) and allows control using the
-computer's keyboard and mouse. It does not require _root_ access or an app
-installed on the device. It works on _Linux_, _Windows_, and _macOS_.
+## What Problem Does This Solve?
 
-[![Linux](https://img.shields.io/badge/Linux-download-orange?style=for-the-badge&logo=linux)](doc/linux.md)&nbsp;
-[![Windows](https://img.shields.io/badge/Windows-download-blue?style=for-the-badge&logo=windows)](doc/windows.md)&nbsp;
-[![macOS](https://img.shields.io/badge/macOS-download-brightgreen?style=for-the-badge&logo=apple)](doc/macos.md)&nbsp;
+Many Samsung Galaxy devices either lack USB-C DisplayPort Alt Mode (HDMI out) or restrict standard non-root `scrcpy` virtual displays from receiving full desktop privileges.
 
-![screenshot](assets/screenshot-debian-600.jpg)
+By running `scrcpy-server` as `root` (`uid=0`) and creating a **trusted virtual display** with Android 17 desktop mode flags, One UI 9.0 treats the virtual display as a real external monitor and automatically launches Samsung's built-in DeX desktop environment.
 
-It focuses on:
+---
 
- - **lightness**: native, displays only the device screen
- - **performance**: 30~120fps, depending on the device
- - **quality**: 1920×1080 or above
- - **low latency**: [35~70ms][lowlatency]
- - **low startup time**: ~1 second to display the first image
- - **non-intrusiveness**: nothing is left installed on the Android device
- - **user benefits**: no account, no ads, no internet required
- - **freedom**: free and open source software
+## Key Features
 
-[lowlatency]: https://github.com/Genymobile/scrcpy/pull/646
+- **Native One UI 9.0 DeX (`--dex`)**: Automatically triggers Samsung's built-in `SecondaryLauncher`, `DexTaskbarWindow`, and `FREEFORM` desktop windowing (`Task(Desk)` + `MinimizedDesk`) — resizable, movable, minimizable windows out of the box.
+- **Root Server Execution (`--root`)**: Runs `scrcpy-server` directly as `uid=0` via `su -c 'CLASSPATH=... exec app_process ...'` without dropping root privileges.
+- **Trusted Virtual Display (`uid=0`)**: Injects `VIRTUAL_DISPLAY_FLAG_TRUSTED`, `VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH`, and Android 17 `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` (or `VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` when desktop mode switch is off) via `VirtualDisplayConfig.Builder`.
+- **Clean Session Lifecycle**:
+  - Snapshots `enable_freeform_support`, `force_desktop_mode_on_external_displays`, and `enable_non_resizable_multi_window` from `Settings.Global` before enabling them.
+  - Protects the server process from Low Memory Killer via `/proc/self/oom_score_adj = -500`.
+  - Automatically restores exact pre-session `Settings.Global` values and destroys the virtual display on exit or USB disconnect (handled via detached `CleanUp` process).
+- **Hardware-Accelerated Windows Client**: Portable x64 Windows build with Direct3D 11 / D3D11VA hardware decoding, SDL3, FFmpeg, audio forwarding, and low-latency mouse/keyboard support.
+- **100% Upstream Compatible**: Standard non-root `scrcpy` behavior is completely unchanged when `--root` or `--dex` is not passed.
 
-Its features include:
- - [audio forwarding](doc/audio.md) (Android 11+)
- - [recording](doc/recording.md)
- - [virtual display](doc/virtual-display.md)
- - mirroring with [Android device screen off](doc/device.md#turn-screen-off)
- - [copy-paste](doc/control.md#copy-paste) in both directions
- - [configurable quality](doc/video.md)
- - [camera mirroring](doc/camera.md) (Android 12+)
- - [mirroring as a webcam (V4L2)](doc/v4l2.md) (Linux-only)
- - physical [keyboard][hid-keyboard] and [mouse][hid-mouse] simulation (HID)
- - [gamepad](doc/gamepad.md) support
- - [OTG mode](doc/otg.md)
- - and more…
+---
 
-[hid-keyboard]: doc/keyboard.md#physical-keyboard-simulation
-[hid-mouse]: doc/mouse.md#physical-mouse-simulation
+## Requirements
 
-## Prerequisites
+- **Device**: Samsung Galaxy running **One UI 9.0 (Android 17)**
+- **Root**: Working `su` in ADB shell (tested with KernelSU)
+- **Connection**: USB cable with USB Debugging enabled
+- **Host PC**: Windows 10/11 (x64) or Linux
 
-The Android device requires at least API 21 (Android 5.0).
+---
 
-[Audio forwarding](doc/audio.md) is supported for API >= 30 (Android 11+).
+## Quick Start (Windows)
 
-Make sure you [enabled USB debugging][enable-adb] on your device(s).
+1. Download **`scrcpy-win64.zip`** from the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page and extract it.
+2. Connect your rooted One UI 9.0 device via USB and approve USB Debugging.
+3. Double-click **`start-dex.bat`** (recommended — pre-configured for low-latency mouse, 60 FPS, and audio forwarding):
+   ```cmd
+   scrcpy.exe --dex --vd-desktop-mode --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30
+   ```
 
-[enable-adb]: https://developer.android.com/studio/debug/dev-options#enable
+### Useful Shortcuts
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + Tab` | Switch between open DeX apps |
+| `Alt + F` | Toggle fullscreen on PC |
+| `Alt + H` | Home |
+| `Alt + B` | Back |
+| `Alt + O` / `Alt + Shift + O` | Turn phone screen off / on |
 
-On some devices (especially Xiaomi), you might get the following error:
+---
 
+## New CLI Options
+
+| Flag | Description |
+| :--- | :--- |
+| `--root` | Launch `scrcpy-server` as `uid=0` via `su -c`. Keeps root privileges instead of dropping to `uid=2000`. |
+| `--dex` | Start a full DeX desktop session. Automatically implies `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=uhid`, and `--turn-screen-off` unless explicitly overridden by the user. |
+
+### Examples
+
+```bash
+# Default DeX session (1920x1080 @ 160 DPI, UHID keyboard/mouse, phone screen off)
+scrcpy --dex
+
+# Low-latency Windows cursor (no mouse capture needed) + right-click forwarding + audio
+scrcpy --dex --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30
+
+# Custom resolution and DPI
+scrcpy --dex --new-display=2560x1440/200
 ```
-Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.
+
+---
+
+## How It Works
+
+1. **Client (`app/src/`)**: Parses `--root` / `--dex`, applies desktop defaults without overriding user flags, and launches `scrcpy-server` inside `su -c 'CLASSPATH=/data/local/tmp/scrcpy-server.jar exec app_process / com.genymobile.scrcpy.Server ...'`.
+2. **Server (`server/src/main/java/com/genymobile/scrcpy/`)**:
+   - `Server.java` skips `dropRootPrivileges()` when `root_mode=true`.
+   - `DexSessionManager.java` applies `/proc/self/oom_score_adj = -500`, snapshots & updates `Settings.Global`, and passes the snapshot to `CleanUp.java`.
+   - `DisplayManager.java` creates the trusted `VirtualDisplay` with Android 17 desktop flags as `uid=0`.
+   - One UI 9.0 detects the trusted desktop-capable display and automatically spawns `SecondaryLauncher`, `DexTaskbarWindow`, and `Task(Desk)` in `FREEFORM` mode.
+3. **Teardown**: Closing `scrcpy` (or unplugging USB) destroys the virtual display and triggers `CleanUp` to restore all modified `Settings.Global` keys to their exact original values.
+
+---
+
+## Known Limitations
+
+- **Black Desktop Wallpaper**: Samsung's `SemWallpaperManagerService` on One UI 9.0 only attaches `ImageWallpaper` surfaces to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`. The desktop background remains solid black (which also reduces H.264 encoding overhead).
+- **Recent Apps Overlay**: On some One UI 9.0 builds, tapping the Recents button on a virtual display can freeze `RecentsTransitionOverlay`. Prefer switching apps via the **DeX taskbar** or `Alt + Tab`. If it gets stuck, run:
+  ```cmd
+  adb shell am force-stop com.sec.android.app.launcher
+  ```
+- **Target Scope**: Designed specifically for **One UI 9.0 (Android 17) + root**. Older Android/One UI versions are not targeted.
+
+---
+
+## Building from Source
+
+### 1. Build `scrcpy-server` (requires JDK 17+ & Android SDK Platform 37)
+```bash
+ANDROID_HOME=/path/to/Android/Sdk \
+  ANDROID_PLATFORM=37.0 \
+  ANDROID_BUILD_TOOLS=37.0.0 \
+  BUILD_DIR=server/build_manual \
+  ./server/build_without_gradle.sh
 ```
 
-In that case, you need to enable [an additional option][control] `USB debugging
-(Security Settings)` (this is an item different from `USB debugging`) to control
-it using a keyboard and mouse. Rebooting the device is necessary once this
-option is set.
+### 2. Build Linux Client (Meson + Ninja + SDL3 + FFmpeg)
+```bash
+meson setup x --buildtype=release --strip -Dprebuilt_server=server/build_manual/scrcpy-server
+ninja -Cx
+./run x --dex
+```
 
-[control]: https://github.com/Genymobile/scrcpy/issues/70#issuecomment-373286323
+### 3. Cross-Compile Windows x64 Client (from Linux / WSL with `mingw-w64`)
+```bash
+./release/build_windows.sh 64
+```
 
-Note that USB debugging is not required to run scrcpy in [OTG mode](doc/otg.md).
+---
 
+## Credits & License
 
-## Get the app
-
- - [Linux](doc/linux.md)
- - [Windows](doc/windows.md) (read [how to run](doc/windows.md#run))
- - [macOS](doc/macos.md)
-
-
-## Must-know tips
-
- - [Reducing resolution](doc/video.md#size) may greatly improve performance
-   (`scrcpy -m1024`)
- - [_Right-click_](doc/mouse.md#mouse-bindings) triggers `BACK`
- - [_Middle-click_](doc/mouse.md#mouse-bindings) triggers `HOME`
- - <kbd>Alt</kbd>+<kbd>f</kbd> toggles [fullscreen](doc/window.md#fullscreen)
- - There are many other [shortcuts](doc/shortcuts.md)
-
-
-## Usage examples
-
-There are a lot of options, [documented](#user-documentation) in separate pages.
-Here are just some common examples.
-
- - Capture the screen in H.265 (better quality), limit the size to 1920, limit
-   the frame rate to 60fps, disable audio, and control the device by simulating
-   a physical keyboard:
-
-    ```bash
-    scrcpy --video-codec=h265 --max-size=1920 --max-fps=60 --no-audio --keyboard=uhid
-    scrcpy --video-codec=h265 -m1920 --max-fps=60 --no-audio -K  # short version
-    ```
-
- - Start VLC in a new virtual display (separate from the device display):
-
-    ```bash
-    scrcpy --new-display=1920x1080 --start-app=org.videolan.vlc
-    ```
-
- - Start VLC in a new _flex_ display using H.265 with a bitrate of 16 Mbps,
-   while keeping the display active so it does not turn off:
-
-    ```bash
-    scrcpy --new-display -x --keep-active --start-app=org.videolan.vlc --video-codec=h265 -b16M
-    ```
-
- - Record the device camera in H.265 at 1920x1080 (and microphone) to an MP4
-   file:
-
-    ```bash
-    scrcpy --video-source=camera --video-codec=h265 --camera-size=1920x1080 --record=file.mp4
-    ```
-
- - Capture the device front camera and expose it as a webcam on the computer (on
-   Linux):
-
-    ```bash
-    scrcpy --video-source=camera --camera-size=1920x1080 --camera-facing=front --v4l2-sink=/dev/video2 --no-playback
-    ```
-
- - Control the device without mirroring by simulating a physical keyboard and
-   mouse (USB debugging not required):
-
-    ```bash
-    scrcpy --otg
-    ```
-
- - Control the device using gamepads plugged into the computer:
-
-    ```bash
-    scrcpy --gamepad=uhid
-    scrcpy -G  # short version
-    ```
-
-## User documentation
-
-The application provides a lot of features and configuration options. They are
-documented in the following pages:
-
- - [Connection](doc/connection.md)
- - [Video](doc/video.md)
- - [Audio](doc/audio.md)
- - [Control](doc/control.md)
- - [Keyboard](doc/keyboard.md)
- - [Mouse](doc/mouse.md)
- - [Gamepad](doc/gamepad.md)
- - [Device](doc/device.md)
- - [Window](doc/window.md)
- - [Recording](doc/recording.md)
- - [Virtual display](doc/virtual-display.md)
- - [Tunnels](doc/tunnels.md)
- - [OTG](doc/otg.md)
- - [Camera](doc/camera.md)
- - [Video4Linux](doc/v4l2.md)
- - [Shortcuts](doc/shortcuts.md)
-
-
-## Resources
-
- - [FAQ](FAQ.md)
- - [Translations][wiki] (not necessarily up to date)
- - [Build instructions](doc/build.md)
- - [Developers](doc/develop.md)
- - [Verify release signatures](doc/verify-release.md)
-
-[wiki]: https://github.com/Genymobile/scrcpy/wiki
-
-
-## Articles
-
-- [Introducing scrcpy][article-intro]
-- [Scrcpy now works wirelessly][article-tcpip]
-- [Scrcpy 2.0, with audio][article-scrcpy2]
-
-[article-intro]: https://blog.rom1v.com/2018/03/introducing-scrcpy/
-[article-tcpip]: https://www.genymotion.com/blog/open-source-project-scrcpy-now-works-wirelessly/
-[article-scrcpy2]: https://blog.rom1v.com/2023/03/scrcpy-2-0-with-audio/
-
-## Contact
-
-You can open an [issue] for bug reports, feature requests or general questions.
-
-For bug reports, please read the [FAQ](FAQ.md) first, you might find a solution
-to your problem immediately.
-
-[issue]: https://github.com/Genymobile/scrcpy/issues
-
-You can also use:
-
- - Reddit: [`r/scrcpy`](https://www.reddit.com/r/scrcpy)
- - BlueSky: [`@scrcpy.bsky.social`](https://bsky.app/profile/scrcpy.bsky.social)
- - Twitter: [`@scrcpy_app`](https://twitter.com/scrcpy_app)
-
-
-## Donate
-
-I'm [@rom1v](https://github.com/rom1v), the author and maintainer of _scrcpy_.
-
-If you appreciate this application, you can [support my open source
-work][donate]:
- - [GitHub Sponsors](https://github.com/sponsors/rom1v)
- - [Liberapay](https://liberapay.com/rom1v/)
- - [PayPal](https://paypal.me/rom2v)
-
-[donate]: https://blog.rom1v.com/about/#support-my-open-source-work
-
-## License
-
-    Copyright (C) 2018 Genymobile
-    Copyright (C) 2018-2026 Romain Vimont
-
-    Licensed under the Apache License, Version 2.0 (the "License");
-    you may not use this file except in compliance with the License.
-    You may obtain a copy of the License at
-
-        http://www.apache.org/licenses/LICENSE-2.0
-
-    Unless required by applicable law or agreed to in writing, software
-    distributed under the License is distributed on an "AS IS" BASIS,
-    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-    See the License for the specific language governing permissions and
-    limitations under the License.
+Built on top of **[Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)** (Apache License 2.0). See [LICENSE](LICENSE) for details.
