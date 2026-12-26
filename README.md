@@ -14,6 +14,14 @@ This fork adds minimal, isolated patches on top of upstream `scrcpy` without alt
 - Root access in ADB shell (`su`, tested with KernelSU)
 - USB debugging enabled
 
+## Tested Devices
+
+| Device | Model | OS / UI | Root | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Galaxy A15 4G | `SM-A155F` | Android 17 / One UI 9.0 (`90000`) | KernelSU | Working (`Task(Desk)` + `FREEFORM`) |
+
+Tested on another Samsung device (especially Galaxy A/M/F series without HDMI-out)? Open an Issue or PR to add it to this table.
+
 ## Usage
 
 Prebuilt Windows x64 binaries are available on the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page (`scrcpy-win64.zip`).
