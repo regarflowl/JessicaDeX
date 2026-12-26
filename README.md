@@ -51,13 +51,20 @@ On Windows, `start-dex.bat` in the release archive runs the recommended preset d
   - `wrappers/DisplayManager.java`: Creates the virtual display via `VirtualDisplayConfig.Builder` with `VIRTUAL_DISPLAY_FLAG_TRUSTED` and `VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH` (plus `VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` when `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` is not set). Falls back to standard flags with a warning if `uid != 0`.
   - `DexSessionManager.java` & `CleanUp.java`: Snapshots `enable_freeform_support`, `force_desktop_mode_on_external_displays`, and `enable_non_resizable_multi_window` from `Settings.Global`, sets them to `1`, writes `-500` to `/proc/self/oom_score_adj`, and restores the original values in the detached `CleanUp` process on disconnect or exit.
 
-## Known Caveats
+## Behavior vs. Physical DeX (HDMI/DP)
 
-- **Black wallpaper**: `SemWallpaperManagerService` on One UI 9.0 only binds `ImageWallpaper` to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`. The desktop background stays black.
-- **Recents overlay**: Opening Recent Apps on the virtual display can occasionally freeze `RecentsTransitionOverlay`. Use the taskbar or `Alt+Tab` to switch windows. If stuck, reset One UI Home:
+Matches native One UI 9.0 DeX:
+- Runs inside Samsung's native `Task(Desk)` and `MinimizedDesk` containers with `mode=FREEFORM`.
+- Uses the built-in `DexTaskbarWindow` and `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher` (no third-party launcher).
+- Full freeform window management (drag, resize, minimize, maximize), UHID keyboard, audio forwarding to the host, and physical phone screen off while the session is active.
+
+Differences from a physical external monitor (`TYPE_EXTERNAL`):
+- **Black wallpaper**: `SemWallpaperManagerService` on One UI 9.0 only binds `ImageWallpaper` surfaces to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`.
+- **Recents overlay**: Opening Recent Apps on a virtual display can occasionally freeze `RecentsTransitionOverlay`. Use the taskbar or `Alt+Tab` to switch windows. If stuck, reset One UI Home:
   ```sh
   adb shell am force-stop com.sec.android.app.launcher
   ```
+- **Video transport**: Frames are streamed over USB as H.264 (hardware-decoded via D3D11VA on Windows) rather than raw HDMI/DisplayPort output.
 
 ## Building
 
