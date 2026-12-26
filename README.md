@@ -1,132 +1,94 @@
 # scrcpy-dex
 
-**Native Samsung DeX over USB for rooted One UI 9.0 (Android 17) devices — powered by [scrcpy](https://github.com/Genymobile/scrcpy).**
+Fork of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) with `--root` and `--dex` support for launching native Samsung DeX / Android 17 desktop mode over USB on rooted One UI 9.0 devices.
 
-`scrcpy-dex` is a minimal, rebase-friendly fork of `scrcpy` v5.2 that launches Samsung's **native DeX / Android 17 Desktop Windowing environment** (`Task(Desk)` + `FREEFORM` multi-window + `DexTaskbarWindow`) on a trusted virtual display over a regular USB cable — no HDMI adapter, no custom Android launcher APK, and no display-out hardware required.
+## Motivation
 
----
+Upstream `scrcpy` drops root privileges (`Os.setuid(2000)`) on startup and runs as `shell`. On One UI 9.0 (Android 17), creating a trusted virtual display that triggers Samsung's native desktop windowing (`SecondaryLauncher`, `DexTaskbarWindow`, and `FREEFORM` desk tasks) requires `uid=0` and specific `VirtualDisplayConfig` flags.
 
-## What Problem Does This Solve?
-
-Many Samsung Galaxy devices either lack USB-C DisplayPort Alt Mode (HDMI out) or restrict standard non-root `scrcpy` virtual displays from receiving full desktop privileges.
-
-By running `scrcpy-server` as `root` (`uid=0`) and creating a **trusted virtual display** with Android 17 desktop mode flags, One UI 9.0 treats the virtual display as a real external monitor and automatically launches Samsung's built-in DeX desktop environment.
-
----
-
-## Key Features
-
-- **Native One UI 9.0 DeX (`--dex`)**: Automatically triggers Samsung's built-in `SecondaryLauncher`, `DexTaskbarWindow`, and `FREEFORM` desktop windowing (`Task(Desk)` + `MinimizedDesk`) — resizable, movable, minimizable windows out of the box.
-- **Root Server Execution (`--root`)**: Runs `scrcpy-server` directly as `uid=0` via `su -c 'CLASSPATH=... exec app_process ...'` without dropping root privileges.
-- **Trusted Virtual Display (`uid=0`)**: Injects `VIRTUAL_DISPLAY_FLAG_TRUSTED`, `VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH`, and Android 17 `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` (or `VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` when desktop mode switch is off) via `VirtualDisplayConfig.Builder`.
-- **Clean Session Lifecycle**:
-  - Snapshots `enable_freeform_support`, `force_desktop_mode_on_external_displays`, and `enable_non_resizable_multi_window` from `Settings.Global` before enabling them.
-  - Protects the server process from Low Memory Killer via `/proc/self/oom_score_adj = -500`.
-  - Automatically restores exact pre-session `Settings.Global` values and destroys the virtual display on exit or USB disconnect (handled via detached `CleanUp` process).
-- **Hardware-Accelerated Windows Client**: Portable x64 Windows build with Direct3D 11 / D3D11VA hardware decoding, SDL3, FFmpeg, audio forwarding, and low-latency mouse/keyboard support.
-- **100% Upstream Compatible**: Standard non-root `scrcpy` behavior is completely unchanged when `--root` or `--dex` is not passed.
-
----
+This fork adds minimal, isolated patches on top of upstream `scrcpy` without altering standard non-root behavior.
 
 ## Requirements
 
-- **Device**: Samsung Galaxy running **One UI 9.0 (Android 17)**
-- **Root**: Working `su` in ADB shell (tested with KernelSU)
-- **Connection**: USB cable with USB Debugging enabled
-- **Host PC**: Windows 10/11 (x64) or Linux
+- Samsung device running One UI 9.0 (Android 17 / API 37)
+- Root access in ADB shell (`su`, tested with KernelSU)
+- USB debugging enabled
 
----
+## Usage
 
-## Quick Start (Windows)
+Prebuilt Windows x64 binaries are available on the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page (`scrcpy-win64.zip`).
 
-1. Download **`scrcpy-win64.zip`** from the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page and extract it.
-2. Connect your rooted One UI 9.0 device via USB and approve USB Debugging.
-3. Double-click **`start-dex.bat`** (recommended — pre-configured for low-latency mouse, 60 FPS, and audio forwarding):
-   ```cmd
-   scrcpy.exe --dex --vd-desktop-mode --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30
-   ```
-
-### Useful Shortcuts
-| Shortcut | Action |
-| :--- | :--- |
-| `Alt + Tab` | Switch between open DeX apps |
-| `Alt + F` | Toggle fullscreen on PC |
-| `Alt + H` | Home |
-| `Alt + B` | Back |
-| `Alt + O` / `Alt + Shift + O` | Turn phone screen off / on |
-
----
-
-## New CLI Options
-
-| Flag | Description |
-| :--- | :--- |
-| `--root` | Launch `scrcpy-server` as `uid=0` via `su -c`. Keeps root privileges instead of dropping to `uid=2000`. |
-| `--dex` | Start a full DeX desktop session. Automatically implies `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=uhid`, and `--turn-screen-off` unless explicitly overridden by the user. |
-
-### Examples
-
-```bash
-# Default DeX session (1920x1080 @ 160 DPI, UHID keyboard/mouse, phone screen off)
+```sh
+# Basic DeX session (1920x1080/160, UHID input, phone screen off)
 scrcpy --dex
 
-# Low-latency Windows cursor (no mouse capture needed) + right-click forwarding + audio
+# Recommended low-latency setup on Windows (native cursor, right-click forwarded, audio)
 scrcpy --dex --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30
 
-# Custom resolution and DPI
+# Custom resolution and density
 scrcpy --dex --new-display=2560x1440/200
 ```
 
----
+On Windows, `start-dex.bat` in the release archive runs the recommended preset directly.
 
-## How It Works
+## Added Options
 
-1. **Client (`app/src/`)**: Parses `--root` / `--dex`, applies desktop defaults without overriding user flags, and launches `scrcpy-server` inside `su -c 'CLASSPATH=/data/local/tmp/scrcpy-server.jar exec app_process / com.genymobile.scrcpy.Server ...'`.
-2. **Server (`server/src/main/java/com/genymobile/scrcpy/`)**:
-   - `Server.java` skips `dropRootPrivileges()` when `root_mode=true`.
-   - `DexSessionManager.java` applies `/proc/self/oom_score_adj = -500`, snapshots & updates `Settings.Global`, and passes the snapshot to `CleanUp.java`.
-   - `DisplayManager.java` creates the trusted `VirtualDisplay` with Android 17 desktop flags as `uid=0`.
-   - One UI 9.0 detects the trusted desktop-capable display and automatically spawns `SecondaryLauncher`, `DexTaskbarWindow`, and `Task(Desk)` in `FREEFORM` mode.
-3. **Teardown**: Closing `scrcpy` (or unplugging USB) destroys the virtual display and triggers `CleanUp` to restore all modified `Settings.Global` keys to their exact original values.
+- `--root`: Executes `scrcpy-server` as `uid=0` via `su -c 'CLASSPATH=... exec app_process ...'` and skips `dropRootPrivileges()`.
+- `--dex`: Enables desktop session mode. Sets the following defaults unless overridden on the command line:
+  - `--root`
+  - `--vd-desktop-mode`
+  - `--new-display=1920x1080/160`
+  - `--keyboard=uhid`
+  - `--mouse=uhid`
+  - `--turn-screen-off`
 
----
+## Implementation Notes
 
-## Known Limitations
+- **Client (`app/src/`)**: Adds `root_mode` and `dex_mode` options (`options.h`, `options.c`, `cli.c`, `scrcpy.c`, `server.h`). In `server.c`, wraps the remote `app_process` invocation in `su -c` using `exec` so signal/process teardown propagates cleanly.
+- **Server (`server/src/main/java/com/genymobile/scrcpy/`)**:
+  - `Server.java`: Parses `Options` before privilege drop; keeps `uid=0` when `root_mode=true`.
+  - `FakeContext.java`: Uses `uid=0` / `"android"` in `AttributionSource` when running as root.
+  - `wrappers/DisplayManager.java`: Creates the virtual display via `VirtualDisplayConfig.Builder` with `VIRTUAL_DISPLAY_FLAG_TRUSTED` and `VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH` (plus `VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` when `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` is not set). Falls back to standard flags with a warning if `uid != 0`.
+  - `DexSessionManager.java` & `CleanUp.java`: Snapshots `enable_freeform_support`, `force_desktop_mode_on_external_displays`, and `enable_non_resizable_multi_window` from `Settings.Global`, sets them to `1`, writes `-500` to `/proc/self/oom_score_adj`, and restores the original values in the detached `CleanUp` process on disconnect or exit.
 
-- **Black Desktop Wallpaper**: Samsung's `SemWallpaperManagerService` on One UI 9.0 only attaches `ImageWallpaper` surfaces to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`. The desktop background remains solid black (which also reduces H.264 encoding overhead).
-- **Recent Apps Overlay**: On some One UI 9.0 builds, tapping the Recents button on a virtual display can freeze `RecentsTransitionOverlay`. Prefer switching apps via the **DeX taskbar** or `Alt + Tab`. If it gets stuck, run:
-  ```cmd
+## Known Caveats
+
+- **Black wallpaper**: `SemWallpaperManagerService` on One UI 9.0 only binds `ImageWallpaper` to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`. The desktop background stays black.
+- **Recents overlay**: Opening Recent Apps on the virtual display can occasionally freeze `RecentsTransitionOverlay`. Use the taskbar or `Alt+Tab` to switch windows. If stuck, reset One UI Home:
+  ```sh
   adb shell am force-stop com.sec.android.app.launcher
   ```
-- **Target Scope**: Designed specifically for **One UI 9.0 (Android 17) + root**. Older Android/One UI versions are not targeted.
 
----
+## Building
 
-## Building from Source
+### Server
 
-### 1. Build `scrcpy-server` (requires JDK 17+ & Android SDK Platform 37)
-```bash
+Requires JDK 17+ and Android SDK platform 37 / build-tools 37.0.0:
+
+```sh
 ANDROID_HOME=/path/to/Android/Sdk \
-  ANDROID_PLATFORM=37.0 \
-  ANDROID_BUILD_TOOLS=37.0.0 \
-  BUILD_DIR=server/build_manual \
-  ./server/build_without_gradle.sh
+ANDROID_PLATFORM=37.0 \
+ANDROID_BUILD_TOOLS=37.0.0 \
+BUILD_DIR=server/build_manual \
+./server/build_without_gradle.sh
 ```
 
-### 2. Build Linux Client (Meson + Ninja + SDL3 + FFmpeg)
-```bash
+### Linux Client
+
+```sh
 meson setup x --buildtype=release --strip -Dprebuilt_server=server/build_manual/scrcpy-server
 ninja -Cx
 ./run x --dex
 ```
 
-### 3. Cross-Compile Windows x64 Client (from Linux / WSL with `mingw-w64`)
-```bash
+### Windows x64 Cross-Compile (from Linux / WSL)
+
+Requires `mingw-w64`, `mingw-w64-tools`, `libz-mingw-w64-dev`, `cmake`, `nasm`, `meson`, `ninja`, and autotools:
+
+```sh
 ./release/build_windows.sh 64
 ```
 
----
+## License
 
-## Credits & License
-
-Built on top of **[Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)** (Apache License 2.0). See [LICENSE](LICENSE) for details.
+Apache License 2.0, same as upstream [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy). See [LICENSE](LICENSE).
