@@ -14,6 +14,7 @@
 #include "util/net_intr.h"
 #include "util/process.h"
 #include "util/str.h"
+#include "util/strbuf.h"
 
 #define SC_SERVER_FILENAME "scrcpy-server"
 
@@ -202,6 +203,22 @@ validate_string(const char *s) {
         return false;
     }
 
+    return true;
+}
+
+static bool
+append_shell_escaped(struct sc_strbuf *buf, const char *arg) {
+    for (const char *p = arg; *p; ++p) {
+        if (*p == '\'') {
+            if (!sc_strbuf_append_staticstr(buf, "'\\''")) {
+                return false;
+            }
+        } else {
+            if (!sc_strbuf_append_char(buf, *p)) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -462,6 +479,12 @@ execute_server(struct sc_server *server,
     if (params->list & SC_OPTION_LIST_APPS) {
         ADD_PARAM("list_apps=true");
     }
+    if (params->root_mode) {
+        ADD_PARAM("root_mode=true");
+    }
+    if (params->dex_mode) {
+        ADD_PARAM("dex_mode=true");
+    }
 
 #undef ADD_PARAM
 
@@ -483,7 +506,32 @@ execute_server(struct sc_server *server,
     // Then click on "Debug"
 #endif
     // Inherit both stdout and stderr (all server logs are printed to stdout)
-    pid = sc_adb_execute(cmd, 0);
+    if (params->root_mode) {
+        struct sc_strbuf su_cmd;
+        if (!sc_strbuf_init(&su_cmd, 256)) {
+            goto end;
+        }
+        bool ok = sc_strbuf_append_char(&su_cmd, '\'')
+               && append_shell_escaped(&su_cmd, cmd[4])
+               && sc_strbuf_append_staticstr(&su_cmd, " exec");
+        for (unsigned i = 5; ok && i < count - 1; ++i) {
+            ok = sc_strbuf_append_char(&su_cmd, ' ')
+              && append_shell_escaped(&su_cmd, cmd[i]);
+        }
+        ok = ok && sc_strbuf_append_char(&su_cmd, '\'');
+        if (!ok) {
+            free(su_cmd.s);
+            goto end;
+        }
+        const char *su_argv[] = {
+            cmd[0], cmd[1], cmd[2], cmd[3],
+            "su", "-c", su_cmd.s, NULL,
+        };
+        pid = sc_adb_execute(su_argv, 0);
+        free(su_cmd.s);
+    } else {
+        pid = sc_adb_execute(cmd, 0);
+    }
 
 end:
     for (unsigned i = dyn_idx; i < count; ++i) {

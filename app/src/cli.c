@@ -114,6 +114,8 @@ enum {
     OPT_HWDEC,
     OPT_VD_NAME,
     OPT_VD_DESKTOP_MODE,
+    OPT_ROOT,
+    OPT_DEX,
 };
 
 struct sc_option {
@@ -355,6 +357,14 @@ static const struct sc_option options[] = {
         .longopt = "select-usb",
         .text = "Use USB device (if there is exactly one, like adb -d).\n"
                 "Also see -e (--select-tcpip).",
+    },
+    {
+        .longopt_id = OPT_DEX,
+        .longopt = "dex",
+        .text = "Start a DeX-like desktop session on a trusted virtual display "
+                "(One UI 9.0 / Android 17 + root). Implies --root, "
+                "--new-display=1920x1080/160, --keyboard=uhid, --mouse=uhid, "
+                "and --turn-screen-off unless overridden.",
     },
     {
         .longopt_id = OPT_DISABLE_SCREENSAVER,
@@ -857,6 +867,11 @@ static const struct sc_option options[] = {
         .text = "By default, scrcpy mirrors only the video when audio capture "
                 "fails on the device. This option makes scrcpy fail if audio "
                 "is enabled but does not work."
+    },
+    {
+        .longopt_id = OPT_ROOT,
+        .longopt = "root",
+        .text = "Run scrcpy-server as root (uid=0) via su -c.",
     },
     {
         .shortopt = 's',
@@ -2986,6 +3001,12 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_VD_DESKTOP_MODE:
                 opts->vd_desktop_mode = true;
                 break;
+            case OPT_ROOT:
+                opts->root_mode = true;
+                break;
+            case OPT_DEX:
+                opts->dex_mode = true;
+                break;
             case OPT_VD_NAME:
                 if (!*optarg) {
                     LOGE("Virtual display name must not be empty");
@@ -3171,6 +3192,21 @@ validate_args(struct scrcpy_cli_args *args) {
         return false;
     }
 #endif
+
+    if (opts->dex_mode) {
+        opts->root_mode = true;
+        opts->vd_desktop_mode = true;
+        if (!opts->new_display) {
+            opts->new_display = "1920x1080/160";
+        }
+        if (opts->keyboard_input_mode == SC_KEYBOARD_INPUT_MODE_AUTO) {
+            opts->keyboard_input_mode = SC_KEYBOARD_INPUT_MODE_UHID;
+        }
+        if (opts->mouse_input_mode == SC_MOUSE_INPUT_MODE_AUTO) {
+            opts->mouse_input_mode = SC_MOUSE_INPUT_MODE_UHID;
+        }
+        opts->turn_screen_off = true;
+    }
 
     if (opts->control && opts->video_source == SC_VIDEO_SOURCE_DISPLAY) {
         if (opts->keyboard_input_mode == SC_KEYBOARD_INPUT_MODE_AUTO) {

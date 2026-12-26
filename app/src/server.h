@@ -78,6 +78,8 @@ struct sc_server_params {
     bool keep_active;
     bool flex_display;
     bool ignore_video_encoder_constraints;
+    bool root_mode;
+    bool dex_mode;
     uint8_t list;
 };
 

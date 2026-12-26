@@ -64,6 +64,7 @@ public class NewDisplayCapture extends SurfaceCapture {
     private final boolean vdDesktopMode;
     private final String vdName;
     private final boolean flexDisplay;
+    private final boolean rootMode;
 
     private VideoConstraints videoConstraints;
 
@@ -96,6 +97,7 @@ public class NewDisplayCapture extends SurfaceCapture {
         }
         this.vdName = options.getVDName();
         this.flexDisplay = options.getFlexDisplay();
+        this.rootMode = options.getRootMode();
 
         if (flexDisplay) {
             tracker = new DisplayPropertiesTracker();
@@ -256,7 +258,7 @@ public class NewDisplayCapture extends SurfaceCapture {
                 }
             }
             VirtualDisplay vd = ServiceManager.getDisplayManager()
-                    .createNewVirtualDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags);
+                    .createNewVirtualDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags, rootMode);
             setCurrentVirtualDisplay(vd); // used for client resize
             int virtualDisplayId = vd.getDisplay().getDisplayId();
             Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");

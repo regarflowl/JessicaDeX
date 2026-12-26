@@ -11,7 +11,10 @@ import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.hardware.display.VirtualDisplay;
+import android.hardware.display.VirtualDisplayConfig;
+import android.os.Build;
 import android.os.Handler;
+import android.os.Process;
 import android.view.Display;
 import android.view.Surface;
 
@@ -27,6 +30,13 @@ public final class DisplayManager {
 
     // android.hardware.display.DisplayManager.EVENT_FLAG_DISPLAY_CHANGED
     public static final long EVENT_FLAG_DISPLAY_CHANGED = 1L << 2;
+
+    // Hidden VirtualDisplay flags (Android 17)
+    private static final int VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY = android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+    private static final int VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 << 6;
+    private static final int VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 << 9;
+    private static final int VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 << 10;
+    private static final int VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH = 1 << 17;
 
     public interface DisplayListener {
         /**
@@ -176,10 +186,42 @@ public final class DisplayManager {
     }
 
     public VirtualDisplay createNewVirtualDisplay(String name, int width, int height, int dpi, Surface surface, int flags) throws Exception {
+        return createNewVirtualDisplay(name, width, height, dpi, surface, flags, false);
+    }
+
+    public VirtualDisplay createNewVirtualDisplay(String name, int width, int height, int dpi, Surface surface, int flags, boolean rootMode)
+            throws Exception {
         Constructor<android.hardware.display.DisplayManager> ctor = android.hardware.display.DisplayManager.class.getDeclaredConstructor(
                 Context.class);
         ctor.setAccessible(true);
         android.hardware.display.DisplayManager dm = ctor.newInstance(FakeContext.get());
+
+        if (rootMode) {
+            int uid = Process.myUid();
+            if (uid == 0) {
+                flags |= VIRTUAL_DISPLAY_FLAG_TRUSTED
+                        | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
+                if ((flags & VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH) == 0) {
+                    flags |= VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS
+                            | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+                }
+                VirtualDisplay vd;
+                if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
+                    VirtualDisplayConfig config = new VirtualDisplayConfig.Builder(name, width, height, dpi)
+                            .setSurface(surface)
+                            .setFlags(flags)
+                            .build();
+                    vd = dm.createVirtualDisplay(config);
+                } else {
+                    vd = dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+                }
+                int displayId = vd != null && vd.getDisplay() != null ? vd.getDisplay().getDisplayId() : -1;
+                Ln.i("Created trusted virtual display (uid=0): id=" + displayId + ", flags=0x" + Integer.toHexString(flags));
+                return vd;
+            }
+            Ln.w("root_mode requested, but running as uid=" + uid + " (expected 0); falling back to standard virtual display flags");
+        }
+
         return dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
     }
 

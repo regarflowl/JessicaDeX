@@ -27,6 +27,7 @@ import com.genymobile.scrcpy.video.VideoSource;
 import android.annotation.SuppressLint;
 import android.os.Build;
 import android.os.Looper;
+import android.os.Process;
 import android.system.Os;
 
 import java.io.File;
@@ -85,10 +86,18 @@ public final class Server {
             }
         }
 
+        Workarounds.apply();
+
+        DexSessionManager dexSessionManager = null;
+        if (options.getDexMode()) {
+            dexSessionManager = new DexSessionManager();
+            dexSessionManager.start();
+        }
+
         CleanUp cleanUp = null;
 
         if (options.getCleanup()) {
-            cleanUp = CleanUp.start(options);
+            cleanUp = CleanUp.start(options, dexSessionManager);
         }
 
         int scid = options.getScid();
@@ -97,8 +106,6 @@ public final class Server {
         boolean video = options.getVideo();
         boolean audio = options.getAudio();
         boolean sendDummyByte = options.getSendDummyByte();
-
-        Workarounds.apply();
 
         List<AsyncProcessor> asyncProcessors = new ArrayList<>();
 
@@ -182,6 +189,8 @@ public final class Server {
                     // Interrupt only after the processors are joined, because they can still submit changes to the cleanUp
                     cleanUp.interrupt();
                     cleanUp.join();
+                } else if (dexSessionManager != null) {
+                    dexSessionManager.restore();
                 }
 
                 OpenGLRunner.shutdown();
@@ -232,16 +241,21 @@ public final class Server {
             }
         });
 
-        dropRootPrivileges();
+        Options options = Options.parse(args);
+
+        if (!options.getRootMode()) {
+            dropRootPrivileges();
+        }
 
         prepareMainLooper();
-
-        Options options = Options.parse(args);
 
         Ln.disableSystemStreams();
         Ln.initLogLevel(options.getLogLevel());
 
         Ln.i("Device: [" + Build.MANUFACTURER + "] " + Build.BRAND + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ")");
+        if (options.getRootMode()) {
+            Ln.i("Root mode enabled (uid=" + Process.myUid() + ")");
+        }
 
         if (options.getList()) {
             if (options.getCleanup()) {

@@ -448,6 +448,8 @@ scrcpy(struct scrcpy_options *options) {
         .flex_display = options->flex_display,
         .ignore_video_encoder_constraints =
             options->ignore_video_encoder_constraints,
+        .root_mode = options->root_mode,
+        .dex_mode = options->dex_mode,
         .list = options->list,
     };
 

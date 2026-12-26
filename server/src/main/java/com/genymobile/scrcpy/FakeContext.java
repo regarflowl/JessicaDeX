@@ -74,8 +74,9 @@ public final class FakeContext extends ContextWrapper {
     @TargetApi(AndroidVersions.API_31_ANDROID_12)
     @Override
     public AttributionSource getAttributionSource() {
-        AttributionSource.Builder builder = new AttributionSource.Builder(Process.SHELL_UID);
-        builder.setPackageName(PACKAGE_NAME);
+        int uid = Process.myUid();
+        AttributionSource.Builder builder = new AttributionSource.Builder(uid == 0 ? 0 : Process.SHELL_UID);
+        builder.setPackageName(uid == 0 ? "android" : PACKAGE_NAME);
         return builder.build();
     }
 

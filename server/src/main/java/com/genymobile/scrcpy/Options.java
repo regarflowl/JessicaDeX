@@ -73,6 +73,8 @@ public class Options {
 
     private boolean keepActive;
     private boolean ignoreVideoEncoderConstraints;
+    private boolean rootMode;
+    private boolean dexMode;
 
     private Orientation.Lock captureOrientationLock = Orientation.Lock.Unlocked;
     private Orientation captureOrientation = Orientation.Orient0;
@@ -287,6 +289,14 @@ public class Options {
 
     public boolean getIgnoreVideoEncoderConstraints() {
         return ignoreVideoEncoderConstraints;
+    }
+
+    public boolean getRootMode() {
+        return rootMode;
+    }
+
+    public boolean getDexMode() {
+        return dexMode;
     }
 
     public boolean getList() {
@@ -565,6 +575,12 @@ public class Options {
                     break;
                 case "ignore_video_encoder_constraints":
                     options.ignoreVideoEncoderConstraints = Boolean.parseBoolean(value);
+                    break;
+                case "root_mode":
+                    options.rootMode = Boolean.parseBoolean(value);
+                    break;
+                case "dex_mode":
+                    options.dexMode = Boolean.parseBoolean(value);
                     break;
                 case "send_device_meta":
                     options.sendDeviceMeta = Boolean.parseBoolean(value);

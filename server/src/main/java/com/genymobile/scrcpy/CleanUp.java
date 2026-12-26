@@ -30,13 +30,17 @@ public final class CleanUp {
     private Thread thread;
     private boolean interrupted;
 
-    private CleanUp(Options options) {
-        thread = new Thread(() -> runCleanUp(options), "cleanup");
+    private CleanUp(Options options, DexSessionManager dexSessionManager) {
+        thread = new Thread(() -> runCleanUp(options, dexSessionManager), "cleanup");
         thread.start();
     }
 
     public static CleanUp start(Options options) {
-        return new CleanUp(options);
+        return new CleanUp(options, null);
+    }
+
+    public static CleanUp start(Options options, DexSessionManager dexSessionManager) {
+        return new CleanUp(options, dexSessionManager);
     }
 
     public synchronized void interrupt() {
@@ -49,7 +53,7 @@ public final class CleanUp {
         thread.join();
     }
 
-    private void runCleanUp(Options options) {
+    private void runCleanUp(Options options, DexSessionManager dexSessionManager) {
         boolean disableShowTouches = false;
         if (options.getShowTouches()) {
             try {
@@ -114,27 +118,32 @@ public final class CleanUp {
         }
 
         boolean powerOffScreen = options.getPowerOffScreenOnClose();
+        String[] dexRestoreArgs = dexSessionManager != null ? dexSessionManager.getRestoreArgs() : null;
 
         try {
-            run(displayId, restoreStayOn, disableShowTouches, powerOffScreen, restoreScreenOffTimeout, restoreDisplayImePolicy);
+            run(displayId, restoreStayOn, disableShowTouches, powerOffScreen, restoreScreenOffTimeout, restoreDisplayImePolicy, dexRestoreArgs);
         } catch (IOException e) {
             Ln.e("Clean up I/O exception", e);
         }
     }
 
     private void run(int displayId, int restoreStayOn, boolean disableShowTouches, boolean powerOffScreen, int restoreScreenOffTimeout,
-            int restoreDisplayImePolicy) throws IOException {
-        String[] cmd = {
-                "app_process",
-                "/",
-                CleanUp.class.getName(),
-                String.valueOf(displayId),
-                String.valueOf(restoreStayOn),
-                String.valueOf(disableShowTouches),
-                String.valueOf(powerOffScreen),
-                String.valueOf(restoreScreenOffTimeout),
-                String.valueOf(restoreDisplayImePolicy),
-        };
+            int restoreDisplayImePolicy, String[] dexRestoreArgs) throws IOException {
+        int baseLen = 9;
+        int extraLen = dexRestoreArgs != null ? dexRestoreArgs.length : 0;
+        String[] cmd = new String[baseLen + extraLen];
+        cmd[0] = "app_process";
+        cmd[1] = "/";
+        cmd[2] = CleanUp.class.getName();
+        cmd[3] = String.valueOf(displayId);
+        cmd[4] = String.valueOf(restoreStayOn);
+        cmd[5] = String.valueOf(disableShowTouches);
+        cmd[6] = String.valueOf(powerOffScreen);
+        cmd[7] = String.valueOf(restoreScreenOffTimeout);
+        cmd[8] = String.valueOf(restoreDisplayImePolicy);
+        if (dexRestoreArgs != null) {
+            System.arraycopy(dexRestoreArgs, 0, cmd, baseLen, extraLen);
+        }
 
         ProcessBuilder builder = new ProcessBuilder(cmd);
         builder.environment().put("CLASSPATH", Server.SERVER_PATH);
@@ -251,6 +260,13 @@ public final class CleanUp {
         if (restoreDisplayImePolicy != -1) {
             Ln.i("Restoring \"display IME policy\"");
             ServiceManager.getWindowManager().setDisplayImePolicy(displayId, restoreDisplayImePolicy);
+        }
+
+        int dexBaseArg = 6;
+        if (args.length >= dexBaseArg + DexSessionManager.GLOBAL_KEYS.length) {
+            for (int i = 0; i < DexSessionManager.GLOBAL_KEYS.length; ++i) {
+                DexSessionManager.restoreKey(DexSessionManager.GLOBAL_KEYS[i], args[dexBaseArg + i]);
+            }
         }
 
         // Change the power of the main display when mirroring a virtual display
