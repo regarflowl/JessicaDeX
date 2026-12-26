@@ -6,9 +6,14 @@ import com.genymobile.scrcpy.util.Settings;
 import com.genymobile.scrcpy.util.SettingsException;
 
 import android.os.Process;
+import android.system.Os;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -16,6 +21,8 @@ public final class DexSessionManager {
 
     public static final String SENTINEL_SKIP = "__SKIP__";
     public static final String SENTINEL_UNSET = "__UNSET__";
+
+    private static final String STATE_FILE_PATH = "/data/local/tmp/scrcpy-dex.state";
 
     public static final String[] GLOBAL_KEYS = {
             "enable_freeform_support",
@@ -40,21 +47,31 @@ public final class DexSessionManager {
 
         protectFromLmk();
 
+        String[] recoveredValues = loadExistingState();
+        if (recoveredValues == ALREADY_ACTIVE) {
+            return false;
+        }
+
         for (int i = 0; i < GLOBAL_KEYS.length; ++i) {
             String key = GLOBAL_KEYS[i];
             try {
-                String oldValue = Settings.getValue(Settings.TABLE_GLOBAL, key);
-                originalValues[i] = oldValue != null ? oldValue : SENTINEL_UNSET;
-                if (!"1".equals(oldValue)) {
+                String currentValue = Settings.getValue(Settings.TABLE_GLOBAL, key);
+                if (recoveredValues != null) {
+                    originalValues[i] = recoveredValues[i];
+                } else {
+                    originalValues[i] = currentValue != null ? currentValue : SENTINEL_UNSET;
+                }
+                if (!"1".equals(currentValue)) {
                     Settings.putValue(Settings.TABLE_GLOBAL, key, "1");
                 }
-                Ln.i("DeX setting " + key + ": " + oldValue + " -> 1");
+                Ln.i("DeX setting " + key + ": " + currentValue + " -> 1 (restore=" + originalValues[i] + ")");
             } catch (SettingsException e) {
                 Ln.e("Could not update global setting \"" + key + "\"", e);
                 originalValues[i] = SENTINEL_SKIP;
             }
         }
 
+        saveState(Os.getpid(), originalValues);
         active = true;
         Runtime.getRuntime().addShutdownHook(new Thread(this::restore, "dex-session-restore"));
         return true;
@@ -78,6 +95,7 @@ public final class DexSessionManager {
         for (int i = 0; i < GLOBAL_KEYS.length; ++i) {
             restoreKey(GLOBAL_KEYS[i], originalValues[i]);
         }
+        clearStateFile();
     }
 
     public static void restoreKey(String key, String originalValue) {
@@ -94,6 +112,56 @@ public final class DexSessionManager {
             }
         } catch (Exception e) {
             Ln.e("Could not restore global setting \"" + key + "\"", e);
+        }
+    }
+
+    public static void clearStateFile() {
+        File stateFile = new File(STATE_FILE_PATH);
+        if (stateFile.exists() && !stateFile.delete()) {
+            Ln.w("Could not remove DeX state file: " + STATE_FILE_PATH);
+        }
+    }
+
+    private static final String[] ALREADY_ACTIVE = new String[0];
+
+    private static String[] loadExistingState() {
+        File stateFile = new File(STATE_FILE_PATH);
+        if (!stateFile.exists()) {
+            return null;
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(stateFile), StandardCharsets.UTF_8))) {
+            String pidLine = reader.readLine();
+            if (pidLine == null) {
+                return null;
+            }
+            int ownerPid = Integer.parseInt(pidLine.trim());
+            String[] saved = new String[GLOBAL_KEYS.length];
+            for (int i = 0; i < GLOBAL_KEYS.length; ++i) {
+                String line = reader.readLine();
+                saved[i] = line != null ? line.trim() : SENTINEL_SKIP;
+            }
+            if (ownerPid > 0 && ownerPid != Os.getpid() && new File("/proc/" + ownerPid).exists()) {
+                Ln.w("Another DeX session (pid=" + ownerPid + ") is already active; preserving its Settings.Global snapshot");
+                return ALREADY_ACTIVE;
+            }
+            Ln.i("Recovered stale DeX state from dead pid=" + ownerPid);
+            return saved;
+        } catch (Exception e) {
+            Ln.w("Ignoring unreadable DeX state file: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void saveState(int pid, String[] values) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(pid).append('\n');
+        for (String v : values) {
+            sb.append(v != null ? v : SENTINEL_SKIP).append('\n');
+        }
+        try (FileOutputStream fos = new FileOutputStream(STATE_FILE_PATH)) {
+            fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Ln.w("Could not write DeX state file: " + e.getMessage());
         }
     }
 

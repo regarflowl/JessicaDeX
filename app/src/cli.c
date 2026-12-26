@@ -361,10 +361,12 @@ static const struct sc_option options[] = {
     {
         .longopt_id = OPT_DEX,
         .longopt = "dex",
-        .text = "Start a DeX-like desktop session on a trusted virtual display "
-                "(One UI 9.0 / Android 17 + root). Implies --root, "
-                "--new-display=1920x1080/160, --keyboard=uhid, --mouse=uhid, "
-                "and --turn-screen-off unless overridden.",
+        .text = "Start a native Samsung DeX session on a trusted virtual "
+                "display (One UI 9.0 / Android 17 + root). Implies --root, "
+                "--vd-desktop-mode, --new-display=1920x1080/160, "
+                "--keyboard=uhid, --mouse=sdk, --mouse-bind=++++, "
+                "--max-fps=60, --video-bit-rate=6M, and --turn-screen-off "
+                "unless overridden.",
     },
     {
         .longopt_id = OPT_DISABLE_SCREENSAVER,
@@ -3203,7 +3205,30 @@ validate_args(struct scrcpy_cli_args *args) {
             opts->keyboard_input_mode = SC_KEYBOARD_INPUT_MODE_UHID;
         }
         if (opts->mouse_input_mode == SC_MOUSE_INPUT_MODE_AUTO) {
-            opts->mouse_input_mode = SC_MOUSE_INPUT_MODE_UHID;
+            opts->mouse_input_mode = SC_MOUSE_INPUT_MODE_SDK;
+        }
+        if (opts->mouse_bindings.pri.right_click == SC_MOUSE_BINDING_AUTO
+                && opts->mouse_input_mode == SC_MOUSE_INPUT_MODE_SDK) {
+            static const struct sc_mouse_binding_set dex_forward = {
+                .right_click = SC_MOUSE_BINDING_CLICK,
+                .middle_click = SC_MOUSE_BINDING_CLICK,
+                .click4 = SC_MOUSE_BINDING_CLICK,
+                .click5 = SC_MOUSE_BINDING_CLICK,
+            };
+            static const struct sc_mouse_binding_set dex_sec = {
+                .right_click = SC_MOUSE_BINDING_BACK,
+                .middle_click = SC_MOUSE_BINDING_HOME,
+                .click4 = SC_MOUSE_BINDING_APP_SWITCH,
+                .click5 = SC_MOUSE_BINDING_EXPAND_NOTIFICATION_PANEL,
+            };
+            opts->mouse_bindings.pri = dex_forward;
+            opts->mouse_bindings.sec = dex_sec;
+        }
+        if (!opts->max_fps) {
+            opts->max_fps = "60";
+        }
+        if (!opts->video_bit_rate) {
+            opts->video_bit_rate = 6000000;
         }
         opts->turn_screen_off = true;
     }

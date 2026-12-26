@@ -50,7 +50,7 @@ jobs:
           cp -a release/work/build-win64/dist/. dist_pkg/scrcpy-win64/
           cp server/build_manual/scrcpy-server dist_pkg/scrcpy-win64/scrcpy-server
           cp README.md dist_pkg/scrcpy-win64/README.md
-          printf '@echo off\r\n"%%~dp0scrcpy.exe" --dex --vd-desktop-mode --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30 %%*\r\nif errorlevel 1 pause\r\n' > dist_pkg/scrcpy-win64/start-dex.bat
+          printf '@echo off\r\n"%%~dp0scrcpy.exe" --dex --audio-buffer=30 %%*\r\nif errorlevel 1 pause\r\n' > dist_pkg/scrcpy-win64/start-dex.bat
           (cd dist_pkg && zip -r ../scrcpy-win64.zip scrcpy-win64)
           sha256sum scrcpy-win64.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt

@@ -27,14 +27,14 @@ Tested on another Samsung device (especially Galaxy A/M/F series without HDMI-ou
 Prebuilt Windows x64 binaries are available on the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page (`scrcpy-win64.zip`).
 
 ```sh
-# Basic DeX session (1920x1080/160, UHID input, phone screen off)
+# Standard DeX session (1920x1080/160, 60fps, 6M, SDK mouse with right-click forwarded, UHID keyboard, phone screen off)
 scrcpy --dex
 
-# Recommended low-latency setup on Windows (native cursor, right-click forwarded, audio)
-scrcpy --dex --mouse=sdk --mouse-bind=++++ --max-fps=60 --video-bit-rate=6M --video-buffer=0 --audio-buffer=30
+# With low-latency audio buffer
+scrcpy --dex --audio-buffer=30
 
-# Custom resolution and density
-scrcpy --dex --new-display=2560x1440/200
+# Custom resolution and density (or switch to UHID mouse)
+scrcpy --dex --new-display=2560x1440/200 --mouse=uhid
 ```
 
 On Windows, `start-dex.bat` in the release archive runs the recommended preset directly.
@@ -47,7 +47,9 @@ On Windows, `start-dex.bat` in the release archive runs the recommended preset d
   - `--vd-desktop-mode`
   - `--new-display=1920x1080/160`
   - `--keyboard=uhid`
-  - `--mouse=uhid`
+  - `--mouse=sdk` + `--mouse-bind=++++` (right-click forwarded directly to DeX)
+  - `--max-fps=60`
+  - `--video-bit-rate=6M`
   - `--turn-screen-off`
 
 ## Implementation Notes

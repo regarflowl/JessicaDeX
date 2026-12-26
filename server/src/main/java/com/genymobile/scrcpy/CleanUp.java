@@ -264,8 +264,16 @@ public final class CleanUp {
 
         int dexBaseArg = 6;
         if (args.length >= dexBaseArg + DexSessionManager.GLOBAL_KEYS.length) {
+            boolean anyDexRestore = false;
             for (int i = 0; i < DexSessionManager.GLOBAL_KEYS.length; ++i) {
-                DexSessionManager.restoreKey(DexSessionManager.GLOBAL_KEYS[i], args[dexBaseArg + i]);
+                String orig = args[dexBaseArg + i];
+                if (!DexSessionManager.SENTINEL_SKIP.equals(orig)) {
+                    anyDexRestore = true;
+                }
+                DexSessionManager.restoreKey(DexSessionManager.GLOBAL_KEYS[i], orig);
+            }
+            if (anyDexRestore) {
+                DexSessionManager.clearStateFile();
             }
         }
 
