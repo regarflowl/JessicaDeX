@@ -148,7 +148,7 @@ sc_orientation_is_swap(enum sc_orientation orientation) {
 static inline enum sc_orientation
 sc_orientation_get_rotation(enum sc_orientation orientation) {
     assert(!(orientation & ~7));
-    return orientation & 3;
+    return (enum sc_orientation) (orientation & 3);
 }
 
 enum sc_orientation
@@ -377,6 +377,7 @@ struct scrcpy_options {
     bool update_terminal_title;
     bool root_mode;
     bool dex_mode;
+    bool gui_mode;
 };
 
 extern const struct scrcpy_options scrcpy_options_default;

@@ -111,6 +111,10 @@ struct sc_screen {
         sc_tick time; // 0 means none
         struct sc_size size;
     } resize_tracker;
+
+    uint32_t live_fps_frames;
+    uint64_t live_fps_last_ms;
+    float live_fps;
 };
 
 struct sc_screen_params {
@@ -151,6 +155,7 @@ struct sc_screen_params {
 
     bool fullscreen;
     bool start_fps_counter;
+    const struct scrcpy_options *dex_opts;
 };
 
 // initialize screen, create window, renderer and texture (window is hidden)
@@ -197,6 +202,10 @@ sc_screen_set_orientation(struct sc_screen *screen,
 // set the display pause state
 void
 sc_screen_set_paused(struct sc_screen *screen, bool paused);
+
+// periodic UI / keymapper tick when no new video frame arrived
+void
+sc_screen_render_ui_tick(struct sc_screen *screen);
 
 // react to SDL events
 bool

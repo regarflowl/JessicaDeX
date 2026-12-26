@@ -1,0 +1,80 @@
+{
+  "switchKey": "Key_QuoteLeft",
+  "mouseMoveMap": {
+    "startPos": {
+      "x": 0.57,
+      "y": 0.50
+    },
+    "speedRatio": 1.0,
+    "speedRatioX": 1.0,
+    "speedRatioY": 1.0
+  },
+  "keyMapNodes": [
+    {
+      "comment": "Movement Joystick",
+      "type": "KMT_STEER_WHEEL",
+      "centerPos": {
+        "x": 0.16,
+        "y": 0.75
+      },
+      "leftOffset": 0.10,
+      "rightOffset": 0.10,
+      "upOffset": 0.14,
+      "downOffset": 0.14,
+      "leftKey": "Key_A",
+      "rightKey": "Key_D",
+      "upKey": "Key_W",
+      "downKey": "Key_S"
+    },
+    {
+      "comment": "Fire",
+      "type": "KMT_CLICK",
+      "key": "LeftButton",
+      "pos": {
+        "x": 0.86,
+        "y": 0.72
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "ADS / Scope",
+      "type": "KMT_CLICK",
+      "key": "RightButton",
+      "pos": {
+        "x": 0.92,
+        "y": 0.55
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Jump",
+      "type": "KMT_CLICK",
+      "key": "Key_Space",
+      "pos": {
+        "x": 0.94,
+        "y": 0.70
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Reload",
+      "type": "KMT_CLICK",
+      "key": "Key_R",
+      "pos": {
+        "x": 0.80,
+        "y": 0.88
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Crouch",
+      "type": "KMT_CLICK",
+      "key": "Key_C",
+      "pos": {
+        "x": 0.87,
+        "y": 0.88
+      },
+      "switchMap": false
+    }
+  ]
+}

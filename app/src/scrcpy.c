@@ -19,6 +19,7 @@
 #include "mouse_sdk.h"
 #include "recorder.h"
 #include "screen.h"
+#include "dex_ui/keymapper/keymapper_c.h"
 #include "sdl_hints.h"
 #include "server.h"
 #include "uhid/gamepad_uhid.h"
@@ -95,7 +96,16 @@ struct scrcpy {
 static enum scrcpy_exit_code
 event_loop(struct scrcpy *s, bool has_screen) {
     SDL_Event event;
-    while (SDL_WaitEvent(&event)) {
+    for (;;) {
+        bool got = has_screen ? SDL_WaitEventTimeout(&event, 16)
+                              : SDL_WaitEvent(&event);
+        if (!got) {
+            if (has_screen) {
+                sc_screen_render_ui_tick(&s->screen);
+                continue;
+            }
+            break;
+        }
         switch (event.type) {
             case SC_EVENT_DEVICE_DISCONNECTED:
                 LOGW("Device disconnected");
@@ -131,6 +141,7 @@ event_loop(struct scrcpy *s, bool has_screen) {
                     if (!sc_screen_handle_event(&s->screen, &event)) {
                         return SCRCPY_EXIT_FAILURE;
                     }
+                    sc_keymapper_tick();
                 }
                 break;
         }
@@ -826,6 +837,7 @@ aoa_complete:
             .hwdec_mode = options->hwdec_mode,
             .fullscreen = options->fullscreen,
             .start_fps_counter = options->start_fps_counter,
+            .dex_opts = options,
         };
 
         if (!sc_screen_init(&s->screen, &screen_params)) {

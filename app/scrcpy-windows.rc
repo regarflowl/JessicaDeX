@@ -8,12 +8,12 @@ BEGIN
   BEGIN
     BLOCK "040904E4"
     BEGIN
-      VALUE "FileDescription", "Display and control your Android device"
-      VALUE "InternalName", "scrcpy"
-      VALUE "LegalCopyright", "Romain Vimont, Genymobile"
-      VALUE "OriginalFilename", "scrcpy.exe"
-      VALUE "ProductName", "scrcpy"
-      VALUE "ProductVersion", "5.2"
+      VALUE "FileDescription", "JessicaDeX: Native Samsung DeX and Android Gaming Client"
+      VALUE "InternalName", "JessicaDeX"
+      VALUE "LegalCopyright", "Romain Vimont, Genymobile; JessicaDeX contributors"
+      VALUE "OriginalFilename", "JessicaDeX.exe"
+      VALUE "ProductName", "JessicaDeX"
+      VALUE "ProductVersion", "2.0.0"
     END
   END
   BLOCK "VarFileInfo"

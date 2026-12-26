@@ -1,0 +1,61 @@
+{
+  "switchKey": "Key_QuoteLeft",
+  "keyMapNodes": [
+    {
+      "comment": "Movement Joystick",
+      "type": "KMT_STEER_WHEEL",
+      "centerPos": {
+        "x": 0.15,
+        "y": 0.76
+      },
+      "leftOffset": 0.09,
+      "rightOffset": 0.09,
+      "upOffset": 0.13,
+      "downOffset": 0.13,
+      "leftKey": "Key_A",
+      "rightKey": "Key_D",
+      "upKey": "Key_W",
+      "downKey": "Key_S"
+    },
+    {
+      "comment": "Basic Attack",
+      "type": "KMT_CLICK",
+      "key": "Key_Space",
+      "pos": {
+        "x": 0.90,
+        "y": 0.80
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Skill 1",
+      "type": "KMT_CLICK",
+      "key": "Key_Q",
+      "pos": {
+        "x": 0.77,
+        "y": 0.84
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Skill 2",
+      "type": "KMT_CLICK",
+      "key": "Key_E",
+      "pos": {
+        "x": 0.81,
+        "y": 0.67
+      },
+      "switchMap": false
+    },
+    {
+      "comment": "Ultimate",
+      "type": "KMT_CLICK",
+      "key": "Key_R",
+      "pos": {
+        "x": 0.89,
+        "y": 0.56
+      },
+      "switchMap": false
+    }
+  ]
+}

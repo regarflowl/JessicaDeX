@@ -1,0 +1,126 @@
+#ifndef SCRCPY_DEX_KEYMAPPER_ENGINE_H
+#define SCRCPY_DEX_KEYMAPPER_ENGINE_H
+
+// Keymapper state machine adapted from barry-ran/QtScrcpy (Apache-2.0).
+
+#include "keymap_types.h"
+#include "touch_pool.h"
+
+#include <SDL3/SDL.h>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace dex_km {
+
+class KeymapperEngine {
+public:
+    static KeymapperEngine &instance();
+
+    void init(SDL_Window *window, struct sc_controller *controller);
+    void set_frame_size(struct sc_size frame_size);
+    void destroy();
+
+    bool enabled() const { return enabled_; }
+    void set_enabled(bool on);
+
+    bool paused() const { return paused_; }
+    void set_paused(bool paused);
+
+    bool mouse_locked() const { return mouse_locked_; }
+    void set_mouse_locked(bool locked);
+
+    KeyMapProfile &profile() { return profile_; }
+    const KeyMapProfile &profile() const { return profile_; }
+    void set_profile(const KeyMapProfile &p);
+
+    bool process_event(const SDL_Event &event);
+    void tick();
+
+    // Live HUD state queries
+    bool is_node_active(size_t node_idx) const;
+    bool get_steer_offset(size_t node_idx, float &dx, float &dy) const;
+    bool has_active_tasks() const;
+
+private:
+    KeymapperEngine() = default;
+
+    void release_all_inputs();
+    bool matches_binding(const KeyBinding &b, SDL_Keycode key) const;
+    bool matches_mouse(const KeyBinding &b, uint8_t button) const;
+
+    bool handle_key(SDL_Keycode key, bool down, bool repeat);
+    bool handle_mouse_button(uint8_t button, bool down);
+    bool handle_mouse_motion(float xrel, float yrel);
+
+    void update_steer_wheel(size_t idx);
+    void ensure_mouse_look_down();
+    void flush_mouse_look(uint64_t now_ms);
+    void release_mouse_look();
+    bool has_active_mouse_click() const;
+
+    struct SteerState {
+        bool up = false;
+        bool down = false;
+        bool left = false;
+        bool right = false;
+        uint64_t pointer_id = 0;
+        float cur_dx = 0.0f;
+        float cur_dy = 0.0f;
+    };
+
+    struct DragTask {
+        uint64_t pointer_id = 0;
+        NormPos start;
+        NormPos end;
+        uint64_t start_ms = 0;
+        uint64_t duration_ms = 120;
+    };
+
+    struct MultiTapTask {
+        std::vector<ClickMultiItem> items;
+        size_t next_idx = 0;
+        uint64_t start_ms = 0;
+        uint64_t active_pid = 0;
+        uint64_t up_at_ms = 0;
+        NormPos active_pos;
+    };
+
+    SDL_Window *window_ = nullptr;
+    struct sc_controller *controller_ = nullptr;
+    struct sc_size frame_size_ = {0, 0};
+
+    bool enabled_ = false;
+    bool paused_ = false;
+    bool mouse_locked_ = false;
+
+    KeyMapProfile profile_;
+    TouchPool pool_;
+
+    // Node index -> active pointer_id (for KMT_CLICK)
+    std::unordered_map<size_t, uint64_t> active_clicks_;
+    // Node index -> steer wheel state
+    std::unordered_map<size_t, SteerState> steer_states_;
+
+    // Mouse-look state (always-on primary camera finger during Aim Lock, ~250Hz coalesced)
+    uint64_t mouse_look_pid_ = 0;
+    NormPos mouse_look_pos_ = {0.57f, 0.5f};
+    float pending_look_dx_ = 0.0f;
+    float pending_look_dy_ = 0.0f;
+    uint64_t last_look_flush_ms_ = 0;
+    uint64_t last_look_input_ms_ = 0;
+    uint64_t look_recenter_at_ms_ = 0;
+    uint64_t look_avoid_pid_ = 0;
+    bool small_eyes_active_ = false;
+
+    // Active right-side fire finger dragged directly during Aim Lock (Free Fire / FPS drag-headshot)
+    uint64_t drag_fire_pid_ = 0;
+    NormPos drag_fire_pos_ = {0.5f, 0.5f};
+
+    std::vector<DragTask> drag_tasks_;
+    std::vector<MultiTapTask> multi_tasks_;
+};
+
+} // namespace dex_km
+
+#endif

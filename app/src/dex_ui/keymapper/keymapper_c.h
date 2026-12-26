@@ -1,0 +1,25 @@
+#ifndef SCRCPY_DEX_KEYMAPPER_C_H
+#define SCRCPY_DEX_KEYMAPPER_C_H
+
+#include <stdbool.h>
+#include <SDL3/SDL.h>
+
+#include "coords.h"
+
+struct sc_controller;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void sc_keymapper_init(SDL_Window *window, struct sc_controller *controller);
+void sc_keymapper_set_frame_size(struct sc_size frame_size);
+bool sc_keymapper_process_event(const SDL_Event *event);
+void sc_keymapper_tick(void);
+void sc_keymapper_destroy(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

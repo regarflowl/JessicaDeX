@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include "cli.h"
+#include "dex_ui/dex_ui.h"
 #include "events.h"
 #include "options.h"
 #include "scrcpy.h"
@@ -53,6 +54,7 @@ main_scrcpy(int argc, char *argv[]) {
     enum scrcpy_exit_code ret;
 
     bool term_title_saved = false;
+    bool launch_gui = false;
 
     if (!scrcpy_init_from_argv(&args, argc, argv)) {
         ret = SCRCPY_EXIT_FAILURE;
@@ -75,6 +77,18 @@ main_scrcpy(int argc, char *argv[]) {
         scrcpy_print_version();
         ret = SCRCPY_EXIT_SUCCESS;
         goto end;
+    }
+
+#ifdef _WIN32
+    launch_gui = args.opts.gui_mode || argc == 1;
+#else
+    launch_gui = args.opts.gui_mode;
+#endif
+    if (launch_gui) {
+        if (!sc_ui_run_launcher(&args.opts)) {
+            ret = SCRCPY_EXIT_SUCCESS;
+            goto end;
+        }
     }
 
 #ifdef HAVE_V4L2
@@ -105,6 +119,18 @@ net_cleanup:
     net_cleanup();
 
 end:
+    if (launch_gui && ret == SCRCPY_EXIT_FAILURE) {
+        SDL_ShowSimpleMessageBox(
+            SDL_MESSAGEBOX_ERROR,
+            "JessicaDeX",
+            "Session failed to start.\n\n"
+            "Check that:\n"
+            "- Phone is connected and USB Debugging is authorized\n"
+            "- Root access (su) is granted for Samsung DeX mode\n"
+            "- No other JessicaDeX session is running",
+            NULL);
+    }
+
     if (args.pause_on_exit == SC_PAUSE_ON_EXIT_TRUE ||
             (args.pause_on_exit == SC_PAUSE_ON_EXIT_IF_ERROR &&
                 ret != SCRCPY_EXIT_SUCCESS)) {

@@ -116,6 +116,7 @@ enum {
     OPT_VD_DESKTOP_MODE,
     OPT_ROOT,
     OPT_DEX,
+    OPT_GUI,
 };
 
 struct sc_option {
@@ -874,6 +875,11 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_ROOT,
         .longopt = "root",
         .text = "Run scrcpy-server as root (uid=0) via su -c.",
+    },
+    {
+        .longopt_id = OPT_GUI,
+        .longopt = "gui",
+        .text = "Open the graphical launcher window before starting.",
     },
     {
         .shortopt = 's',
@@ -3008,6 +3014,9 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
                 break;
             case OPT_DEX:
                 opts->dex_mode = true;
+                break;
+            case OPT_GUI:
+                opts->gui_mode = true;
                 break;
             case OPT_VD_NAME:
                 if (!*optarg) {

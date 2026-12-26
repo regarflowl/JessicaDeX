@@ -4,6 +4,8 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 
+#include "dex_ui/dex_ui.h"
+#include "dex_ui/keymapper/keymapper_c.h"
 #include "events.h"
 #include "icon.h"
 #include "options.h"
@@ -271,6 +273,10 @@ compute_content_rect(struct sc_size window_size, struct sc_size content_size,
 static void
 sc_screen_update_content_rect(struct sc_screen *screen) {
     struct sc_size window_size = sc_screen_get_window_size(screen);
+    int sidebar_w = sc_ui_get_sidebar_width();
+    if (sidebar_w > 0 && window_size.width > (uint16_t) (sidebar_w + 64)) {
+        window_size.width -= (uint16_t) sidebar_w;
+    }
     compute_content_rect(window_size, screen->content_size,
                          screen->is_icon_active, screen->render_fit,
                          &screen->rect);
@@ -351,7 +357,14 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
     }
 
 end:
+    sc_ui_render(&screen->rect, screen->frame_size, screen->live_fps);
+    if (sc_ui_consume_layout_dirty()) {
+        sc_screen_update_content_rect(screen);
+    }
     sc_sdl_render_present(renderer);
+    if (sc_ui_consume_fullscreen_toggle()) {
+        sc_screen_toggle_fullscreen(screen);
+    }
 }
 
 static void
@@ -639,6 +652,13 @@ sc_screen_init(struct sc_screen *screen,
         goto error_destroy_window;
     }
 
+    screen->live_fps_frames = 0;
+    screen->live_fps_last_ms = SDL_GetTicks();
+    screen->live_fps = 0.0f;
+    sc_ui_init(screen->window, screen->renderer, screen->controller,
+               params->dex_opts);
+    sc_keymapper_init(screen->window, screen->controller);
+
 #ifdef SC_DISPLAY_FORCE_OPENGL_CORE_PROFILE
     screen->gl_context = NULL;
 
@@ -881,6 +901,8 @@ sc_screen_destroy(struct sc_screen *screen) {
 #endif
     // Hardware frames may depend on resources owned by the renderer, so all
     // frames must be released before this point
+    sc_keymapper_destroy();
+    sc_ui_destroy();
     SDL_DestroyRenderer(screen->renderer);
     SDL_DestroyWindow(screen->window);
     sc_fps_counter_destroy(&screen->fps_counter);
@@ -1002,6 +1024,7 @@ sc_screen_apply_frame(struct sc_screen *screen, bool can_resize) {
 
         // frame dimension changed
         screen->frame_size = new_frame_size;
+        sc_keymapper_set_frame_size(screen->frame_size);
 
         struct sc_size new_content_size =
             get_oriented_size(new_frame_size, screen->orientation);
@@ -1060,6 +1083,16 @@ sc_screen_update_frame(struct sc_screen *screen) {
     // read with lock held
     bool can_resize = !screen->prevent_auto_resize;
     sc_mutex_unlock(&screen->mutex);
+
+    screen->live_fps_frames++;
+    uint64_t now_ms = SDL_GetTicks();
+    uint64_t elapsed_ms = now_ms - screen->live_fps_last_ms;
+    if (elapsed_ms >= 500) {
+        screen->live_fps = (float) screen->live_fps_frames * 1000.0f / (float) elapsed_ms;
+        screen->live_fps_frames = 0;
+        screen->live_fps_last_ms = now_ms;
+    }
+
     return sc_screen_apply_frame(screen, can_resize);
 }
 
@@ -1228,6 +1261,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
 
             screen->frame_size = *size;
             free(size);
+            sc_keymapper_set_frame_size(screen->frame_size);
             screen->content_size = get_oriented_size(screen->frame_size,
                                                      screen->orientation);
             sc_screen_show_initial_window(screen);
@@ -1303,6 +1337,33 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             return true;
     }
 
+    if (sc_ui_process_event(event)) {
+        // Never swallow key/button release events from Keymapper so fingers never stick down
+        if (event->type == SDL_EVENT_KEY_UP || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            sc_keymapper_process_event(event);
+        }
+        if (screen->window_shown) {
+            bool dirty = sc_ui_consume_layout_dirty();
+            if (event->type != SDL_EVENT_MOUSE_MOTION || dirty) {
+                sc_screen_render(screen, dirty);
+            } else {
+                static uint64_t last_motion_render_ms = 0;
+                uint64_t now = SDL_GetTicks();
+                if (now - last_motion_render_ms >= 16) {
+                    last_motion_render_ms = now;
+                    sc_screen_render(screen, false);
+                }
+            }
+        }
+        return true;
+    }
+
+    if (sc_keymapper_process_event(event)) {
+        // Never block the input event loop with synchronous VSync renders during gameplay;
+        // incoming video frames (60-120 FPS) already redraw the HUD overlay with zero added input lag.
+        return true;
+    }
+
     if (sc_screen_is_relative_mode(screen)
             && sc_mouse_capture_handle_event(&screen->mc, event)) {
         // The mouse capture handler consumed the event
@@ -1311,6 +1372,18 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
 
     sc_input_manager_handle_event(&screen->im, event);
     return true;
+}
+
+void
+sc_screen_render_ui_tick(struct sc_screen *screen) {
+    sc_keymapper_tick();
+    if (!screen->window_shown) {
+        return;
+    }
+    bool dirty = sc_ui_consume_layout_dirty();
+    if (dirty || sc_ui_needs_redraw()) {
+        sc_screen_render(screen, dirty);
+    }
 }
 
 void

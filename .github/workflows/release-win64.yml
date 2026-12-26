@@ -44,23 +44,21 @@ jobs:
       - name: Cross-compile Windows x64 client
         run: ./release/build_windows.sh 64
 
-      - name: Package scrcpy-win64.zip & SHA256SUMS.txt
+      - name: Package JessicaDeX-win64.zip & SHA256SUMS.txt
         run: |
-          mkdir -p dist_pkg/scrcpy-win64
-          cp -a release/work/build-win64/dist/. dist_pkg/scrcpy-win64/
-          cp server/build_manual/scrcpy-server dist_pkg/scrcpy-win64/scrcpy-server
-          cp README.md dist_pkg/scrcpy-win64/README.md
-          printf '@echo off\r\n"%%~dp0scrcpy.exe" --dex --audio-buffer=30 %%*\r\nif errorlevel 1 pause\r\n' > dist_pkg/scrcpy-win64/start-dex.bat
-          (cd dist_pkg && zip -r ../scrcpy-win64.zip scrcpy-win64)
-          sha256sum scrcpy-win64.zip > SHA256SUMS.txt
+          mkdir -p dist_pkg/JessicaDeX-win64
+          cp -a release/work/build-win64/dist/. dist_pkg/JessicaDeX-win64/
+          cp README.md README_ID.md dist_pkg/JessicaDeX-win64/
+          (cd dist_pkg && zip -r ../JessicaDeX-win64.zip JessicaDeX-win64)
+          sha256sum JessicaDeX-win64.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: scrcpy-win64
+          name: JessicaDeX-win64
           path: |
-            scrcpy-win64.zip
+            JessicaDeX-win64.zip
             SHA256SUMS.txt
 
       - name: Attach assets to GitHub Release
@@ -70,9 +68,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" scrcpy-win64.zip SHA256SUMS.txt --clobber
+            gh release upload "$TAG" JessicaDeX-win64.zip SHA256SUMS.txt --clobber
           else
-            gh release create "$TAG" scrcpy-win64.zip SHA256SUMS.txt \
+            gh release create "$TAG" JessicaDeX-win64.zip SHA256SUMS.txt \
               --title "$TAG" \
               --generate-notes
           fi

@@ -6,5 +6,6 @@ build/
 .idea/
 .gradle/
 /x/
+/server/build_manual/
 local.properties
 /scrcpy-server

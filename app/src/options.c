@@ -128,6 +128,7 @@ const struct scrcpy_options scrcpy_options_default = {
     .update_terminal_title = true,
     .root_mode = false,
     .dex_mode = false,
+    .gui_mode = false,
 };
 
 enum sc_orientation

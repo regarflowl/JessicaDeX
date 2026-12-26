@@ -1,12 +1,15 @@
-# scrcpy-dex
+[English](README.md) | [Bahasa Indonesia](README_ID.md)
 
-Fork of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) with `--root` and `--dex` support for launching native Samsung DeX / Android 17 desktop mode over USB on rooted One UI 9.0 devices.
+# JessicaDeX
 
-## Motivation
+Fork of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) for Samsung DeX (One UI 9.0 / Android 17 with root) and Android Gaming (works without root). Provides a native Windows GUI (`JessicaDeX.exe`, SDL3 + Dear ImGui), real-time USB & Wireless ADB detection, light/dark themes with 5 accent palettes, EN/ID language toggle, a C++17 multi-touch Keymapper compatible with `QtScrcpy` JSON profiles, custom center crosshair, and a drag-and-drop Keymap Editor.
 
-Upstream `scrcpy` drops root privileges (`Os.setuid(2000)`) on startup and runs as `shell`. On One UI 9.0 (Android 17), creating a trusted virtual display that triggers Samsung's native desktop windowing (`SecondaryLauncher`, `DexTaskbarWindow`, and `FREEFORM` desk tasks) requires `uid=0` and specific `VirtualDisplayConfig` flags.
+## Overview
 
-This fork adds minimal, isolated patches on top of upstream `scrcpy` without altering standard non-root behavior.
+- **Native Windows GUI (`JessicaDeX.exe`)**: Built with the Windows GUI subsystem (no CMD window, no `.bat` wrapper). Includes real-time ADB device/root detection, Wireless ADB (`TCP/IP`), Dark/Light themes with 5 accent palettes, EN/ID switcher, custom DeX display (`WxH/DPI`), and bitrate up to `50M`.
+- **Samsung DeX Mode (Root Required, `--root`, `--dex`)**: Runs `scrcpy-server` as `uid=0` via `su` and creates a trusted virtual display with `VIRTUAL_DISPLAY_FLAG_TRUSTED` and `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH`, launching One UI 9.0's native `Task(Desk)`, `FREEFORM` windowing, `DexTaskbarWindow`, and `SecondaryLauncher` cleanly without any sidebar.
+- **Gaming Mode (No Root Required)**: Mirrors the main screen with a collapsible right sidebar (Home, Back, Volume +/-, PNG Screenshot, Phone Screen On/Off, Fullscreen, Keymapper popover, and live FPS Session Info).
+- **QtScrcpy-Compatible Keymapper + Visual Editor**: Pure C++17 + SDL3 multi-touch engine (10-finger pointer pool, resizable WASD steer wheel, 250Hz FPS Aim Lock with right-side drag-fire support, tap/double-tap/multi-tap/drag, free-look Eye) + customizable 5-style center crosshair.
 
 ## Requirements
 
@@ -20,67 +23,54 @@ This fork adds minimal, isolated patches on top of upstream `scrcpy` without alt
 | :--- | :--- | :--- | :--- | :--- |
 | Galaxy A15 4G | `SM-A155F` | Android 17 / One UI 9.0 (`90000`) | KernelSU | Working (`Task(Desk)` + `FREEFORM`) |
 
-Tested on another Samsung device (especially Galaxy A/M/F series without HDMI-out)? Open an Issue or PR to add it to this table.
-
 ## Usage
 
-Prebuilt Windows x64 binaries are available on the [Releases](https://github.com/regarflowl/scrcpy-dex/releases) page (`scrcpy-win64.zip`).
+### GUI Launcher (Windows)
+
+Extract `JessicaDeX-win64.zip`, connect the device via USB or Wireless ADB, and double-click `JessicaDeX.exe`.
+
+### CLI Flags
+
+Passing arguments bypasses the launcher and runs directly:
 
 ```sh
-# Standard DeX session (1920x1080/160, 60fps, 6M, SDK mouse with right-click forwarded, UHID keyboard, phone screen off)
-scrcpy --dex
+# Native DeX session (1920x1080/160, 60fps, 6M, SDK mouse + right-click forwarded, UHID keyboard, screen off)
+JessicaDeX --dex
 
-# With low-latency audio buffer
-scrcpy --dex --audio-buffer=30
+# Force launcher GUI even with arguments
+JessicaDeX --gui
 
-# Custom resolution and density (or switch to UHID mouse)
-scrcpy --dex --new-display=2560x1440/200 --mouse=uhid
+# Custom resolution / UHID mouse
+JessicaDeX --dex --new-display=2560x1440/200 --mouse=uhid
 ```
 
-On Windows, `start-dex.bat` in the release archive runs the recommended preset directly.
+- `--root`: Run `scrcpy-server` as `uid=0` via `su -c` without dropping root privileges.
+- `--dex`: Implies `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=sdk`, `--mouse-bind=++++`, `--max-fps=60`, `--video-bit-rate=6M`, and `--turn-screen-off` unless overridden.
+- `--gui`: Open the startup launcher window.
 
-## Added Options
+## Keymapper & Visual Editor
 
-- `--root`: Executes `scrcpy-server` as `uid=0` via `su -c 'CLASSPATH=... exec app_process ...'` and skips `dropRootPrivileges()`.
-- `--dex`: Enables desktop session mode. Sets the following defaults unless overridden on the command line:
-  - `--root`
-  - `--vd-desktop-mode`
-  - `--new-display=1920x1080/160`
-  - `--keyboard=uhid`
-  - `--mouse=sdk` + `--mouse-bind=++++` (right-click forwarded directly to DeX)
-  - `--max-fps=60`
-  - `--video-bit-rate=6M`
-  - `--turn-screen-off`
+Profiles live in `profiles/*.json` next to the executable (includes `fps_default.json` and `moba_default.json`). Schema is compatible with `barry-ran/QtScrcpy` (`switchKey`, `mouseMoveMap`, `keyMapNodes` with `KMT_CLICK`, `KMT_CLICK_TWICE`, `KMT_CLICK_MULTI`, `KMT_STEER_WHEEL`, `KMT_DRAG`, normalized `0.0–1.0` coordinates).
 
-## Implementation Notes
-
-- **Client (`app/src/`)**: Adds `root_mode` and `dex_mode` options (`options.h`, `options.c`, `cli.c`, `scrcpy.c`, `server.h`). In `server.c`, wraps the remote `app_process` invocation in `su -c` using `exec` so signal/process teardown propagates cleanly.
-- **Server (`server/src/main/java/com/genymobile/scrcpy/`)**:
-  - `Server.java`: Parses `Options` before privilege drop; keeps `uid=0` when `root_mode=true`.
-  - `FakeContext.java`: Uses `uid=0` / `"android"` in `AttributionSource` when running as root.
-  - `wrappers/DisplayManager.java`: Creates the virtual display via `VirtualDisplayConfig.Builder` with `VIRTUAL_DISPLAY_FLAG_TRUSTED` and `VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH` (plus `VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY` when `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH` is not set). Falls back to standard flags with a warning if `uid != 0`.
-  - `DexSessionManager.java` & `CleanUp.java`: Snapshots `enable_freeform_support`, `force_desktop_mode_on_external_displays`, and `enable_non_resizable_multi_window` from `Settings.Global`, sets them to `1`, writes `-500` to `/proc/self/oom_score_adj`, and restores the original values in the detached `CleanUp` process on disconnect or exit.
+- Open the **KM** sidebar button to enable/disable the keymapper, switch profiles, toggle the HUD overlay, and adjust HUD opacity (persisted in `config.json`).
+- Click **Edit Keymap** to enter Visual Edit Mode: add Tap / WASD / FPS Aim / Drag controls, drag nodes directly over the game screen, click a node to rebind keys or adjust sensitivity/radius, press `Delete` to remove, and click **Save** to write normalized JSON.
+- Press `switchKey` (default `` ` ``) or `Esc` to toggle/release FPS Aim Lock. Focus loss automatically releases all active virtual touches and unlocks the cursor.
 
 ## Behavior vs. Physical DeX (HDMI/DP)
 
 Matches native One UI 9.0 DeX:
 - Runs inside Samsung's native `Task(Desk)` and `MinimizedDesk` containers with `mode=FREEFORM`.
-- Uses the built-in `DexTaskbarWindow` and `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher` (no third-party launcher).
-- Full freeform window management (drag, resize, minimize, maximize), UHID keyboard, audio forwarding to the host, and physical phone screen off while the session is active.
+- Uses the built-in `DexTaskbarWindow` and `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher`.
+- Freeform window management, UHID keyboard, audio forwarding, and physical screen off during active sessions.
 
 Differences from a physical external monitor (`TYPE_EXTERNAL`):
-- **Black wallpaper**: `SemWallpaperManagerService` on One UI 9.0 only binds `ImageWallpaper` surfaces to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`.
-- **Recents overlay**: Opening Recent Apps on a virtual display can occasionally freeze `RecentsTransitionOverlay`. Use the taskbar or `Alt+Tab` to switch windows. If stuck, reset One UI Home:
-  ```sh
-  adb shell am force-stop com.sec.android.app.launcher
-  ```
-- **Video transport**: Frames are streamed over USB as H.264 (hardware-decoded via D3D11VA on Windows) rather than raw HDMI/DisplayPort output.
+- **Black wallpaper**: `SemWallpaperManagerService` on One UI 9.0 only binds `ImageWallpaper` to physical displays (`TYPE_INTERNAL` / `TYPE_EXTERNAL`), not `TYPE_VIRTUAL`.
+- **Recents overlay**: Opening Recent Apps on a virtual display can freeze `RecentsTransitionOverlay`. Use the sidebar `SW` (`Alt+Tab`) button or the taskbar. If stuck, run `adb shell am force-stop com.sec.android.app.launcher`.
+- **Video transport**: Streamed over USB as H.264 (hardware-decoded via D3D11VA on Windows) rather than raw HDMI/DP.
 
-## Building
+## Building from Source
 
-### Server
-
-Requires JDK 17+ and Android SDK platform 37 / build-tools 37.0.0:
+### Server (JDK 17+, Android SDK API 37)
 
 ```sh
 ANDROID_HOME=/path/to/Android/Sdk \
@@ -88,14 +78,6 @@ ANDROID_PLATFORM=37.0 \
 ANDROID_BUILD_TOOLS=37.0.0 \
 BUILD_DIR=server/build_manual \
 ./server/build_without_gradle.sh
-```
-
-### Linux Client
-
-```sh
-meson setup x --buildtype=release --strip -Dprebuilt_server=server/build_manual/scrcpy-server
-ninja -Cx
-./run x --dex
 ```
 
 ### Windows x64 Cross-Compile (from Linux / WSL)
@@ -106,6 +88,18 @@ Requires `mingw-w64`, `mingw-w64-tools`, `libz-mingw-w64-dev`, `cmake`, `nasm`, 
 ./release/build_windows.sh 64
 ```
 
-## License
+### Linux Client
 
-Apache License 2.0, same as upstream [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy). See [LICENSE](LICENSE).
+```sh
+meson setup x --buildtype=release --strip -Dprebuilt_server=server/build_manual/scrcpy-server
+ninja -Cx
+./run x --dex
+```
+
+## Attribution & License
+
+- Based on [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (Apache License 2.0).
+- Keymapper state machine and JSON schema adapted from [barry-ran/QtScrcpy](https://github.com/barry-ran/QtScrcpy) (Apache License 2.0).
+- Bundles [Dear ImGui](https://github.com/ocornut/imgui) (MIT) and [nlohmann/json](https://github.com/nlohmann/json) (MIT).
+
+See [LICENSE](LICENSE) for full license terms.

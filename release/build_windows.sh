@@ -65,11 +65,16 @@ ninja -C "$WINXX_BUILD_DIR"
 
 # Group intermediate outputs into a 'dist' directory
 mkdir -p "$WINXX_BUILD_DIR/dist"
-cp "$WINXX_BUILD_DIR"/app/scrcpy.exe "$WINXX_BUILD_DIR/dist/"
-cp app/data/scrcpy-noconsole.vbs "$WINXX_BUILD_DIR/dist/"
+cp "$WINXX_BUILD_DIR"/app/scrcpy.exe "$WINXX_BUILD_DIR/dist/JessicaDeX.exe"
 cp app/data/scrcpy.png "$WINXX_BUILD_DIR/dist/"
 cp app/data/disconnected.png "$WINXX_BUILD_DIR/dist/"
-cp app/data/open_a_terminal_here.bat "$WINXX_BUILD_DIR/dist/"
 cp LICENSE "$WINXX_BUILD_DIR/dist/LICENSE.txt"
 cp "$DEPS_INSTALL_DIR"/bin/*.dll "$WINXX_BUILD_DIR/dist/"
 cp -r "$ADB_INSTALL_DIR"/. "$WINXX_BUILD_DIR/dist/"
+if [[ -d app/data/profiles ]]; then
+    mkdir -p "$WINXX_BUILD_DIR/dist/profiles"
+    cp -r app/data/profiles/. "$WINXX_BUILD_DIR/dist/profiles/"
+fi
+if [[ -f server/build_manual/scrcpy-server ]]; then
+    cp server/build_manual/scrcpy-server "$WINXX_BUILD_DIR/dist/scrcpy-server"
+fi

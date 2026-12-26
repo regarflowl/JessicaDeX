@@ -70,6 +70,19 @@ src = [
     'src/util/thread.c',
     'src/util/tick.c',
     'src/util/timeout.c',
+    'src/dex_ui/dex_ui.cpp',
+    'src/dex_ui/keymapper/qt_key_map.cpp',
+    'src/dex_ui/keymapper/keymap_loader.cpp',
+    'src/dex_ui/keymapper/touch_pool.cpp',
+    'src/dex_ui/keymapper/keymapper_engine.cpp',
+    'src/dex_ui/keymapper/keymap_overlay.cpp',
+    'src/dex_ui/keymapper/keymap_editor.cpp',
+    'third_party/imgui/imgui.cpp',
+    'third_party/imgui/imgui_draw.cpp',
+    'third_party/imgui/imgui_tables.cpp',
+    'third_party/imgui/imgui_widgets.cpp',
+    'third_party/imgui/backends/imgui_impl_sdl3.cpp',
+    'third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp',
 ]
 
 feature_test_macros = [
@@ -233,12 +246,24 @@ conf.set('HAVE_USB', usb_support)
 
 configure_file(configuration: conf, output: 'config.h')
 
-src_dir = include_directories('src')
+src_dir = include_directories(
+    'src',
+    'third_party/imgui',
+    'third_party/imgui/backends',
+    'third_party/json',
+)
+
+win_link_args = []
+if host_machine.system() == 'windows'
+    win_link_args += ['-static-libgcc', '-static-libstdc++']
+endif
 
 executable('scrcpy', src,
            dependencies: dependencies,
            include_directories: src_dir,
            install: true,
+           win_subsystem: 'windows',
+           link_args: win_link_args,
            c_args: [])
 
 # <https://mesonbuild.com/Builtin-options.html#directories>
