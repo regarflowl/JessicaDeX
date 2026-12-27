@@ -420,4 +420,53 @@ std::vector<AdbDeviceEntry> probe_adb_devices(
     return list;
 }
 
+std::string parse_foreground_package(const std::string &dumpsys_output) {
+    // Matches patterns like:
+    //   mCurrentFocus=Window{... u0 com.mobile.legends/com.moba.unityplugin.MobaGameUnityActivity}
+    //   topResumedActivity=ActivityRecord{... u0 com.tencent.ig/com.epicgames.ue4.SplashActivity t12}
+    std::istringstream iss(dumpsys_output);
+    std::string line;
+    while (std::getline(iss, line)) {
+        size_t pos = line.find(" u0 ");
+        if (pos == std::string::npos) {
+            pos = line.find(" u10 ");
+            if (pos != std::string::npos) pos += 5;
+        } else {
+            pos += 4;
+        }
+        if (pos == std::string::npos || pos >= line.size()) continue;
+        size_t slash = line.find('/', pos);
+        if (slash == std::string::npos || slash <= pos) continue;
+        std::string pkg = line.substr(pos, slash - pos);
+        trim_ws(pkg);
+        if (pkg.find('.') == std::string::npos || pkg.size() > 128) continue;
+        bool valid = true;
+        for (unsigned char c : pkg) {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '.' || c == '_';
+            if (!ok) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid) {
+            return pkg;
+        }
+    }
+    return {};
+}
+
+std::string probe_foreground_package(const std::string &serial,
+                                     const std::atomic<bool> *cancel) {
+    std::vector<std::string> args;
+    if (!serial.empty() && is_valid_serial(serial)) {
+        args.push_back("-s");
+        args.push_back(serial);
+    }
+    args.push_back("shell");
+    args.push_back("dumpsys window displays 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | head -n 4");
+    std::string out = run_adb_argv(args, 1500, cancel);
+    return parse_foreground_package(out);
+}
+
 } // namespace dex_ui

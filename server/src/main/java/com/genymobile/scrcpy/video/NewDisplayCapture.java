@@ -93,7 +93,8 @@ public class NewDisplayCapture extends SurfaceCapture {
         this.vdSystemDecorations = options.getVDSystemDecorations();
         this.vdDesktopMode = options.getVDDesktopMode();
         if (vdDesktopMode && Build.VERSION.SDK_INT < AndroidVersions.API_37_ANDROID_17) {
-            Ln.w("Virtual display desktop mode is not supported before Android 17, ignored");
+            Ln.i("Using Android 14-16 desktop/freeform display flags (API " + Build.VERSION.SDK_INT
+                    + "); content-mode-switch flag requires Android 17");
         }
         this.vdName = options.getVDName();
         this.flexDisplay = options.getFlexDisplay();

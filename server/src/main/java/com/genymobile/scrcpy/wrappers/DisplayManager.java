@@ -205,24 +205,56 @@ public final class DisplayManager {
                     flags |= VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS
                             | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
                 }
-                VirtualDisplay vd;
-                if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
-                    VirtualDisplayConfig config = new VirtualDisplayConfig.Builder(name, width, height, dpi)
-                            .setSurface(surface)
-                            .setFlags(flags)
-                            .build();
-                    vd = dm.createVirtualDisplay(config);
-                } else {
-                    vd = dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+                VirtualDisplay vd = tryCreateVirtualDisplay(dm, name, width, height, dpi, surface, flags);
+                if (vd == null) {
+                    // Fallback for One UI 6/7/8 (API 34-36) or OEM ROMs rejecting newer display-group/content-mode flags
+                    int compatFlags = (flags & ~VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH
+                            & ~(1 << 14) /* OWN_FOCUS */
+                            & ~(1 << 15) /* DEVICE_DISPLAY_GROUP */)
+                            | VIRTUAL_DISPLAY_FLAG_TRUSTED
+                            | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
+                            | VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS
+                            | VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+                    Ln.w("Trusted virtual display failed with flags=0x" + Integer.toHexString(flags)
+                            + " on API " + Build.VERSION.SDK_INT + "; retrying compat flags=0x"
+                            + Integer.toHexString(compatFlags));
+                    vd = tryCreateVirtualDisplay(dm, name, width, height, dpi, surface, compatFlags);
+                    if (vd != null) {
+                        flags = compatFlags;
+                    }
                 }
-                int displayId = vd != null && vd.getDisplay() != null ? vd.getDisplay().getDisplayId() : -1;
-                Ln.i("Created trusted virtual display (uid=0): id=" + displayId + ", flags=0x" + Integer.toHexString(flags));
-                return vd;
+                if (vd != null) {
+                    int displayId = vd.getDisplay() != null ? vd.getDisplay().getDisplayId() : -1;
+                    Ln.i("Created trusted virtual display (uid=0, API " + Build.VERSION.SDK_INT + "): id="
+                            + displayId + ", flags=0x" + Integer.toHexString(flags));
+                    return vd;
+                }
+                Ln.w("Trusted virtual display fallback also failed on API " + Build.VERSION.SDK_INT
+                        + "; falling back to standard virtual display");
+            } else {
+                Ln.w("root_mode requested, but running as uid=" + uid + " (expected 0); falling back to standard virtual display flags");
             }
-            Ln.w("root_mode requested, but running as uid=" + uid + " (expected 0); falling back to standard virtual display flags");
         }
 
         return dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+    }
+
+    private static VirtualDisplay tryCreateVirtualDisplay(android.hardware.display.DisplayManager dm,
+                                                          String name, int width, int height, int dpi,
+                                                          Surface surface, int flags) {
+        try {
+            if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
+                VirtualDisplayConfig config = new VirtualDisplayConfig.Builder(name, width, height, dpi)
+                        .setSurface(surface)
+                        .setFlags(flags)
+                        .build();
+                return dm.createVirtualDisplay(config);
+            }
+            return dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+        } catch (RuntimeException e) {
+            Ln.w("createVirtualDisplay failed (flags=0x" + Integer.toHexString(flags) + "): " + e.getMessage());
+            return null;
+        }
     }
 
     private Method getRequestDisplayPowerMethod() throws NoSuchMethodException {

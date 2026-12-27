@@ -90,11 +90,15 @@ void KeymapEditor::open(const KeyMapProfile &profile) {
         draft_.switch_key = parse_qt_key("Key_QuoteLeft");
     }
     std::snprintf(name_buf_, sizeof(name_buf_), "%s", draft_.name.c_str());
+    std::snprintf(pkg_buf_, sizeof(pkg_buf_), "%s", draft_.package_name.c_str());
     selected_node_ = -1;
     selected_sub_idx_ = -1;
     drag_target_ = DragTarget::None;
     rebind_target_ = RebindTarget::None;
     confirm_delete_ = false;
+    recording_macro_ = false;
+    macro_last_ms_ = 0;
+    macro_steps_.clear();
     status_msg_.clear();
 
     KeymapperEngine::instance().set_paused(true);
@@ -104,6 +108,8 @@ void KeymapEditor::close() {
     open_ = false;
     drag_target_ = DragTarget::None;
     rebind_target_ = RebindTarget::None;
+    recording_macro_ = false;
+    macro_steps_.clear();
     KeymapperEngine::instance().set_paused(false);
 }
 
@@ -202,11 +208,17 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         uint8_t ar, ag, ab, ahr, ahg, ahb;
         get_accent_rgb(ui_cfg.accent_palette, ar, ag, ab, ahr, ahg, ahb);
 
-        // Hit-test on mouse down
+        // Macro recorder click capture OR node hit-test on mouse down
         if (canvas_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && rebind_target_ == RebindTarget::None) {
-            selected_node_ = -1;
-            selected_sub_idx_ = -1;
-            drag_target_ = DragTarget::None;
+            if (recording_macro_) {
+                uint64_t now = SDL_GetTicks();
+                int delay = macro_steps_.empty() ? 0 : static_cast<int>(std::clamp<uint64_t>(now - macro_last_ms_, 25, 3000));
+                macro_last_ms_ = now;
+                macro_steps_.push_back({delay, px_to_norm_clamped(mouse, video_rect)});
+            } else {
+                selected_node_ = -1;
+                selected_sub_idx_ = -1;
+                drag_target_ = DragTarget::None;
 
             if (draft_.mouse_move_map.enabled && draft_.mouse_move_map.small_eyes.enabled) {
                 ImVec2 c = norm_to_px(draft_.mouse_move_map.small_eyes.pos, video_rect);
@@ -274,6 +286,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                         }
                     }
                 }
+            }
             }
         }
 
@@ -417,8 +430,27 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             }
         }
 
+        // Live Macro Recorder preview path
+        if (recording_macro_ && !macro_steps_.empty()) {
+            ImVec2 prev;
+            for (size_t k = 0; k < macro_steps_.size(); ++k) {
+                ImVec2 pt = norm_to_px(macro_steps_[k].pos, video_rect);
+                if (k > 0) {
+                    dl->AddLine(prev, pt, IM_COL32(239, 68, 68, 220), 2.0f);
+                }
+                dl->AddCircleFilled(pt, 14.0f, IM_COL32(220, 38, 38, 210), 20);
+                dl->AddCircle(pt, 14.0f, IM_COL32(254, 202, 202, 255), 20, 1.5f);
+                std::string step_lbl = std::to_string(k + 1);
+                ImVec2 ssz = ImGui::CalcTextSize(step_lbl.c_str());
+                dl->AddText(ImVec2(pt.x - ssz.x * 0.5f, pt.y - ssz.y * 0.5f), IM_COL32(255, 255, 255, 255), step_lbl.c_str());
+                prev = pt;
+            }
+        }
+
         // Top banner
-        const char *banner = "Keymap Editor";
+        const char *banner = recording_macro_
+            ? "REC Macro: Click points on screen, then Stop Macro"
+            : "Keymap Editor";
         ImVec2 bsz = ImGui::CalcTextSize(banner);
         float cx = video_rect.x + video_rect.w * 0.5f;
         dl->AddRectFilled(ImVec2(cx - bsz.x * 0.5f - 12, video_rect.y + 8),
@@ -506,6 +538,35 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.nodes.push_back(n);
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
             selected_sub_idx_ = 0;
+        }
+        if (recording_macro_) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.16f, 0.16f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.22f, 0.22f, 1.0f));
+            if (ImGui::Button(tr("Stop Macro Recording", "Hentikan Rekam Makro"), ImVec2(-1, 28))) {
+                recording_macro_ = false;
+                if (!macro_steps_.empty()) {
+                    KeyMapNode n;
+                    n.type = NodeType::ClickMulti;
+                    n.key = parse_qt_key("Key_G");
+                    n.click_nodes = macro_steps_;
+                    draft_.nodes.push_back(n);
+                    selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
+                    selected_sub_idx_ = 0;
+                    status_msg_ = std::string(tr("Recorded ", "Terekam ")) +
+                                  std::to_string(macro_steps_.size()) +
+                                  tr(" macro taps", " titik makro");
+                }
+                macro_steps_.clear();
+            }
+            ImGui::PopStyleColor(2);
+        } else {
+            if (ImGui::Button(tr("Record Macro (Click)", "Rekam Makro (Klik)"), ImVec2(-1, 28))) {
+                recording_macro_ = true;
+                macro_last_ms_ = SDL_GetTicks();
+                macro_steps_.clear();
+                selected_node_ = -1;
+                status_msg_ = tr("Click points on canvas to record macro", "Klik titik di layar untuk rekam makro");
+            }
         }
         if (ImGui::Button(tr("+ MOBA Skill Aim", "+ Skill Aim MOBA"), ImVec2(-1, 28))) {
             KeyMapNode n;
@@ -667,6 +728,8 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         ImGui::Separator();
         ImGui::TextDisabled("%s", tr("Profile", "Profil"));
         ImGui::InputText("##ProfName", name_buf_, sizeof(name_buf_));
+        ImGui::TextDisabled("%s", tr("Auto-switch Package (optional)", "Paket Auto-Switch (opsional)"));
+        ImGui::InputTextWithHint("##ProfPkg", "com.mobile.legends", pkg_buf_, sizeof(pkg_buf_));
 
         auto do_save = [&]() {
             std::string nm;
@@ -678,6 +741,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             confirm_delete_ = false;
             std::snprintf(name_buf_, sizeof(name_buf_), "%s", nm.c_str());
             draft_.name = nm;
+            draft_.package_name = pkg_buf_;
             fs::path path = get_profiles_dir_path() / path_from_utf8(nm + ".json");
             draft_.file_path = path_to_utf8(path);
             if (save_profile(draft_.file_path, draft_)) {
@@ -696,6 +760,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.name = "new_profile";
             draft_.switch_key = parse_qt_key("Key_QuoteLeft");
             std::snprintf(name_buf_, sizeof(name_buf_), "%s", draft_.name.c_str());
+            pkg_buf_[0] = '\0';
             selected_node_ = -1;
             status_msg_ = tr("New empty profile", "Profil baru kosong");
         }
@@ -739,6 +804,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 KeyMapProfile reloaded;
                 if (load_profile(draft_.file_path, reloaded)) {
                     draft_ = reloaded;
+                    std::snprintf(pkg_buf_, sizeof(pkg_buf_), "%s", draft_.package_name.c_str());
                     selected_node_ = -1;
                     status_msg_ = tr("Reloaded", "Dimuat ulang");
                 }

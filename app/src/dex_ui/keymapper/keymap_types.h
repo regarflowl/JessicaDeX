@@ -88,6 +88,7 @@ struct MouseMoveMap {
 struct KeyMapProfile {
     std::string name;
     std::string file_path;
+    std::string package_name; // Optional Android package for auto-switch (e.g. com.mobile.legends)
     KeyBinding switch_key;
     MouseMoveMap mouse_move_map;
     std::vector<KeyMapNode> nodes;

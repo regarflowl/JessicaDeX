@@ -13,6 +13,8 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,6 +27,7 @@ namespace {
 std::string g_opt_serial;
 std::string g_opt_new_display;
 std::string g_opt_max_fps;
+std::string g_opt_record_file;
 
 } // namespace
 
@@ -104,6 +107,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     int gaming_br_idx = std::clamp(saved_cfg.launcher_gaming_br_idx, 0, 3);
     int lang = std::clamp(saved_cfg.language, 0, 1);
     bool enable_audio = saved_cfg.launcher_audio;
+    bool enable_record = false;
     int dex_screen_mode = std::clamp(saved_cfg.launcher_dex_screen_mode, 0, 2);
     int gaming_screen_mode = std::clamp(saved_cfg.launcher_gaming_screen_mode, 0, 2);
     char custom_disp_buf[64] = {};
@@ -278,9 +282,12 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             draw_rail_item(0, "##RailDeX", VecIcon::Monitor, "Samsung DeX", 64.0f);
             draw_rail_item(1, "##RailGame", VecIcon::Gamepad, "Gaming", 108.0f);
 
-            // --- Left Rail: Wireless ADB (TCP/IP + Android 11+ Pair) ---
+            // --- Left Rail: Wireless ADB + Device Status (bottom-aligned with right footer at H - 20) ---
+            const float bottom_pad = 20.0f;
             float multi_dev_extra = (devices.size() > 1) ? 30.0f : 0.0f;
-            float wifi_y = H - 150.0f - multi_dev_extra;
+            float dev_card_h = 58.0f + multi_dev_extra;
+            float dev_card_top = H - bottom_pad - dev_card_h;
+            float wifi_y = dev_card_top - 78.0f;
             ImGui::SetCursorScreenPos(ImVec2(14.0f, wifi_y));
             ImGui::PushFont(fonts.small);
             ImGui::TextColored(g_theme.muted_vec, "Wireless ADB");
@@ -374,9 +381,9 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 ImGui::PopFont();
             }
 
-            // --- Left Rail Bottom: Real-time Device Status card (3D raised) ---
-            float dev_y = H - 68.0f - multi_dev_extra;
-            draw_raised_box(dl, ImVec2(12.0f, dev_y - 10.0f), ImVec2(rail_w - 12.0f, H - 12.0f),
+            // --- Left Rail Bottom: Real-time Device Status card (3D raised, aligned with footer) ---
+            float dev_y = dev_card_top + 10.0f;
+            draw_raised_box(dl, ImVec2(12.0f, dev_card_top), ImVec2(rail_w - 12.0f, H - bottom_pad),
                             g_theme.dev_card_bg, kRadiusMd, g_theme.card_rim, 1.0f);
 
             bool connected = (selected_dev >= 0 && selected_dev < static_cast<int>(devices.size()));
@@ -503,11 +510,12 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
 
             bool show_custom_row = (preset_mode == 0 && res_idx == 7) || (preset_mode == 1 && gaming_res_idx == 5);
             int visible_rows = show_custom_row ? 6 : 5;
-            float row_y = 66.0f;
-            const float row_h = 42.0f;
-            float card_h = visible_rows * row_h + 22.0f;
-            ImVec2 c0(px - 14.0f, row_y - 8.0f);
-            ImVec2 c1(px + pw + 14.0f, row_y - 8.0f + card_h);
+            float row_y = 68.0f;
+            const float row_h = show_custom_row ? 42.0f : 48.0f;
+            const float card_pad = 12.0f;
+            float card_h = visible_rows * row_h + card_pad * 2.0f;
+            ImVec2 c0(px - 14.0f, row_y - card_pad);
+            ImVec2 c1(px + pw + 14.0f, row_y - card_pad + card_h);
             draw_raised_box(dl, c0, c1, g_theme.card_bg, kRadiusLg, g_theme.card_rim, 1.35f);
 
             auto row_label = [&](const char *lbl, float y) {
@@ -535,8 +543,10 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             };
 
             // Row 1: Display
+            const float ctl_off = (row_h - 28.0f) * 0.5f;
+            const float sw_off = (row_h - 20.0f) * 0.5f;
             row_label(tr(lang, "Display", "Layar"), row_y);
-            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
             ImGui::SetNextItemWidth(ctl_w);
             if (preset_mode == 0) {
                 ImGui::Combo("##ResCombo", &res_idx, dex_res_labels, IM_ARRAYSIZE(dex_res_labels));
@@ -547,13 +557,13 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
 
             if (preset_mode == 0 && res_idx == 7) {
                 row_label(tr(lang, "Custom", "Kustom"), row_y);
-                ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+                ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
                 ImGui::SetNextItemWidth(ctl_w);
                 ImGui::InputTextWithHint("##CustomDisp", "1920x1080/160", custom_disp_buf, sizeof(custom_disp_buf));
                 row_y += row_h;
             } else if (preset_mode == 1 && gaming_res_idx == 5) {
                 row_label(tr(lang, "Max size", "Ukuran maks"), row_y);
-                ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+                ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
                 ImGui::SetNextItemWidth(ctl_w);
                 ImGui::InputTextWithHint("##GamingCustomSize", "e.g. 1440 (px)", gaming_custom_buf, sizeof(gaming_custom_buf),
                                          ImGuiInputTextFlags_CharsDecimal);
@@ -564,20 +574,28 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             int &cur_fps_idx = (preset_mode == 0) ? dex_fps_idx : gaming_fps_idx;
             int &cur_br_idx = (preset_mode == 0) ? dex_br_idx : gaming_br_idx;
             row_label("FPS", row_y);
-            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
             draw_segmented("##FpsSeg", fps_labels, 3, &cur_fps_idx, ctl_w, 28.0f);
             row_y += row_h;
 
             // Row 3: Bitrate
             row_label("Bitrate", row_y);
-            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
             draw_segmented("##BrSeg", br_labels, 4, &cur_br_idx, ctl_w, 28.0f);
-            row_y += row_h + 6.0f;
+            row_y += row_h;
 
-            // Row 4: Audio
+            // Row 4: Audio + Record (MP4)
             row_label("Audio", row_y);
-            ImGui::SetCursorScreenPos(ImVec2(px + pw - 36.0f, row_y + 11.0f));
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + sw_off));
             draw_native_switch("##AudioSw", &enable_audio, anims);
+            {
+                const char *rec_lbl = tr(lang, "Record", "Rekam");
+                ImVec2 rsz = ImGui::CalcTextSize(rec_lbl);
+                dl->AddText(ImVec2(px + pw - 36.0f - 10.0f - rsz.x, row_y + (row_h - rsz.y) * 0.5f),
+                            enable_record ? g_theme.danger : g_theme.text_sec, rec_lbl);
+                ImGui::SetCursorScreenPos(ImVec2(px + pw - 36.0f, row_y + sw_off));
+                draw_native_switch("##RecordSw", &enable_record, anims);
+            }
             row_y += row_h;
 
             // Row 5: Phone screen (On / Dim / Off)
@@ -588,7 +606,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 tr(lang, "Off", "Mati"),
             };
             row_label(tr(lang, "Phone screen", "Layar HP"), row_y);
-            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + ctl_off));
             draw_segmented("##ScreenSeg", screen_mode_labels, 3, &cur_screen_mode, ctl_w, 28.0f);
             row_y += row_h;
 
@@ -622,11 +640,11 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 }
             }
 
-            // Footer action bar
+            // Footer action bar (bottom-aligned with left rail Device card at H - 20)
             const float btn_h = 32.0f;
             const float start_w = 104.0f;
             const float cancel_w = 78.0f;
-            float btn_y = H - 22.0f - btn_h;
+            float btn_y = H - bottom_pad - btn_h;
 
             ImGui::SetCursorScreenPos(ImVec2(W - 28.0f - start_w - 10.0f - cancel_w, btn_y));
             if (draw_action_button("##CancelBtn", tr(lang, "Cancel", "Batal"), ImVec2(cancel_w, btn_h), false, fonts.body, anims)) {
@@ -923,6 +941,27 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     opts->audio = enable_audio;
     opts->audio_playback = enable_audio;
     opts->audio_buffer = SC_TICK_FROM_MS(30);
+    if (enable_record) {
+        std::filesystem::path rdir = dex_km::get_exe_dir_path() / "recordings";
+        std::error_code rec_ec;
+        std::filesystem::create_directories(rdir, rec_ec);
+        std::time_t now_t = std::time(nullptr);
+        std::tm tm_now{};
+#ifdef _WIN32
+        localtime_s(&tm_now, &now_t);
+#else
+        localtime_r(&now_t, &tm_now);
+#endif
+        char rname[64];
+        std::snprintf(rname, sizeof(rname), "JessicaDeX-%04d%02d%02d-%02d%02d%02d.mp4",
+                      tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                      tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+        g_opt_record_file = dex_km::path_to_utf8(rdir / rname);
+        opts->record_filename = g_opt_record_file.c_str();
+        opts->record_format = SC_RECORD_FORMAT_MP4;
+    } else {
+        opts->record_filename = nullptr;
+    }
     int active_screen_mode = (preset_mode == 0) ? dex_screen_mode : gaming_screen_mode;
     opts->turn_screen_off = (active_screen_mode == 2);
     opts->dim_screen = (active_screen_mode == 1);

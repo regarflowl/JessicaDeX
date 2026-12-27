@@ -61,6 +61,9 @@ private:
     bool handle_key(SDL_Keycode key, bool down, bool repeat);
     bool handle_mouse_button(uint8_t button, bool down);
     bool handle_mouse_motion(float xrel, float yrel);
+    bool handle_gamepad_axis(uint8_t axis, int16_t value);
+    bool handle_gamepad_button(uint8_t button, bool down);
+    void update_gamepad_steer();
     bool trigger_node_action(size_t idx, bool down, bool repeat, bool is_mouse_evt, uint8_t mouse_btn);
     void release_click_node(size_t idx);
     void update_moba_skill_aim(size_t idx);
@@ -149,6 +152,18 @@ private:
     std::vector<DragTask> drag_tasks_;
     std::vector<MultiTapTask> multi_tasks_;
     std::vector<PulseTapTask> pulse_tasks_;
+
+    // Physical Gamepad (SDL3 SDL_Gamepad) -> Touch state
+    std::unordered_map<SDL_JoystickID, SDL_Gamepad *> gamepads_;
+    float gp_left_x_ = 0.0f;
+    float gp_left_y_ = 0.0f;
+    float gp_right_x_ = 0.0f;
+    float gp_right_y_ = 0.0f;
+    bool gp_lt_down_ = false;
+    bool gp_rt_down_ = false;
+    uint64_t gp_steer_pid_ = 0;
+    NormPos gp_steer_pos_ = {0.2f, 0.7f};
+    uint64_t last_gp_look_ms_ = 0;
 };
 
 } // namespace dex_km

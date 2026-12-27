@@ -52,6 +52,7 @@ private:
     bool open_ = false;
     KeyMapProfile draft_;
     char name_buf_[128] = {};
+    char pkg_buf_[128] = {};
     std::string status_msg_;
 
     int selected_node_ = -1;    // -1 = none, -2 = mouseMoveMap, -3 = smallEyes
@@ -59,6 +60,11 @@ private:
     DragTarget drag_target_ = DragTarget::None;
     RebindTarget rebind_target_ = RebindTarget::None;
     bool confirm_delete_ = false;
+
+    // Macro Recorder (ClickMulti)
+    bool recording_macro_ = false;
+    uint64_t macro_last_ms_ = 0;
+    std::vector<ClickMultiItem> macro_steps_;
 };
 
 } // namespace dex_km

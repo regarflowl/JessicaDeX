@@ -5,6 +5,7 @@ import com.genymobile.scrcpy.util.Ln;
 import com.genymobile.scrcpy.util.Settings;
 import com.genymobile.scrcpy.util.SettingsException;
 
+import android.os.Build;
 import android.os.Process;
 import android.system.Os;
 
@@ -48,6 +49,8 @@ public final class DexSessionManager {
             Ln.w("dex_mode requested, but running as uid=" + uid + " (expected 0); skipping DeX session setup");
             return false;
         }
+        Ln.i("Starting DeX session on " + Build.MANUFACTURER + " " + Build.MODEL
+                + " (Android " + Build.VERSION.RELEASE + ", API " + Build.VERSION.SDK_INT + ")");
 
         protectFromLmk();
 

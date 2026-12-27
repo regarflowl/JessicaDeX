@@ -49,6 +49,11 @@ jobs:
           mkdir -p dist_pkg/JessicaDeX-win64
           cp -a release/work/build-win64/dist/. dist_pkg/JessicaDeX-win64/
           cp README.md README_ID.md dist_pkg/JessicaDeX-win64/
+          rm -rf dist_pkg/JessicaDeX-win64/config.json \
+                 dist_pkg/JessicaDeX-win64/imgui.ini \
+                 dist_pkg/JessicaDeX-win64/jessicadex.log \
+                 dist_pkg/JessicaDeX-win64/screenshots \
+                 dist_pkg/JessicaDeX-win64/profiles/new_profile.json
           (cd dist_pkg && zip -r ../JessicaDeX-win64.zip JessicaDeX-win64)
           sha256sum JessicaDeX-win64.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt

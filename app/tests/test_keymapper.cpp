@@ -67,6 +67,14 @@ static void test_adb_validators() {
     assert(dex_ui::is_wifi_serial("adb-RR8X1023N7H-aBc123._adb._tcp"));
     assert(!dex_ui::is_wifi_serial("RR8X1023N7H"));
     assert(!dex_ui::is_wifi_serial("emulator-5554"));
+
+    assert(dex_ui::parse_foreground_package(
+               "  mCurrentFocus=Window{abc u0 com.mobile.legends/com.moba.unityplugin.MobaGameUnityActivity}") ==
+           "com.mobile.legends");
+    assert(dex_ui::parse_foreground_package(
+               "  topResumedActivity=ActivityRecord{123 u0 com.tencent.ig/com.epicgames.ue4.SplashActivity t9}") ==
+           "com.tencent.ig");
+    assert(dex_ui::parse_foreground_package("mCurrentFocus=null").empty());
 }
 
 static void test_qt_key_map_and_utf8_loader() {
@@ -85,6 +93,7 @@ static void test_qt_key_map_and_utf8_loader() {
 
     dex_km::KeyMapProfile p;
     p.name = "profil_テスト";
+    p.package_name = "com.mobile.legends";
     p.switch_key = dex_km::parse_qt_key("Key_QuoteLeft");
     p.mouse_move_map.enabled = true;
     dex_km::KeyMapNode n;
@@ -106,6 +115,7 @@ static void test_qt_key_map_and_utf8_loader() {
     dex_km::KeyMapProfile loaded;
     assert(dex_km::load_profile(ppath, loaded));
     assert(loaded.name == p.name);
+    assert(loaded.package_name == "com.mobile.legends");
     assert(loaded.nodes.size() == 2);
     assert(loaded.nodes[0].has_drag_fire && !loaded.nodes[0].drag_fire);
     assert(loaded.nodes[1].type == dex_km::NodeType::MobaSkill);
@@ -291,6 +301,45 @@ static void test_keymapper_engine_state_machine() {
     qkey.type = SDL_EVENT_KEY_UP;
     assert(km.process_event(qkey));
     assert(g_msgs.back().inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+
+    // Physical Gamepad: Left Stick -> SteerWheel analog touch + Right Trigger -> LeftButton fire
+    dex_km::KeyMapProfile p3;
+    p3.name = "gamepad_test";
+    p3.switch_key = dex_km::parse_qt_key("Key_QuoteLeft");
+    dex_km::KeyMapNode gsw;
+    gsw.type = dex_km::NodeType::SteerWheel;
+    gsw.center_pos = {0.2f, 0.7f};
+    gsw.right_offset = 0.1f;
+    p3.nodes.push_back(gsw);
+    dex_km::KeyMapNode gfire;
+    gfire.type = dex_km::NodeType::Click;
+    gfire.key = dex_km::parse_qt_key("LeftButton");
+    gfire.pos = {0.85f, 0.75f};
+    p3.nodes.push_back(gfire);
+    km.set_profile(p3);
+
+    g_msgs.clear();
+    SDL_Event gp_ax{};
+    gp_ax.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    gp_ax.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
+    gp_ax.gaxis.value = 32767;
+    assert(km.process_event(gp_ax));
+    assert(g_msgs.size() == 2);
+    assert(g_msgs[0].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    assert(g_msgs[1].inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE);
+    assert(g_msgs[1].inject_touch_event.position.point.x > g_msgs[0].inject_touch_event.position.point.x);
+    gp_ax.gaxis.value = 0;
+    assert(km.process_event(gp_ax));
+    assert(g_msgs.back().inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+
+    g_msgs.clear();
+    gp_ax.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    gp_ax.gaxis.value = 30000;
+    assert(km.process_event(gp_ax));
+    assert(g_msgs.size() == 1 && g_msgs[0].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    gp_ax.gaxis.value = 0;
+    assert(km.process_event(gp_ax));
+    assert(g_msgs.size() == 2 && g_msgs[1].inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
 
     km.destroy();
 }

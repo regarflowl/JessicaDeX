@@ -166,6 +166,7 @@ bool load_profile(const std::string &path, KeyMapProfile &out) {
     out = KeyMapProfile{};
     out.file_path = path;
     out.name = path_to_utf8(fp.stem());
+    out.package_name = j.value("packageName", "");
     out.switch_key = parse_qt_key(j.value("switchKey", "Key_QuoteLeft"));
 
     if (j.contains("mouseMoveMap") && j["mouseMoveMap"].is_object()) {
@@ -253,6 +254,9 @@ bool load_profile(const std::string &path, KeyMapProfile &out) {
 bool save_profile(const std::string &path, const KeyMapProfile &profile) {
     json j;
     j["switchKey"] = profile.switch_key.qt_name.empty() ? "Key_QuoteLeft" : profile.switch_key.qt_name;
+    if (!profile.package_name.empty()) {
+        j["packageName"] = profile.package_name;
+    }
 
     if (profile.mouse_move_map.enabled) {
         json mm;

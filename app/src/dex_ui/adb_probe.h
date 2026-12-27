@@ -43,6 +43,10 @@ std::vector<AdbDeviceEntry> probe_adb_devices(
     bool recheck_root,
     const std::atomic<bool> *cancel = nullptr);
 
+std::string parse_foreground_package(const std::string &dumpsys_output);
+std::string probe_foreground_package(const std::string &serial,
+                                     const std::atomic<bool> *cancel = nullptr);
+
 } // namespace dex_ui
 
 #endif

@@ -1,4 +1,5 @@
 #include "dex_ui.h"
+#include "adb_probe.h"
 #include "ui_theme.h"
 #include "keymapper/keymap_editor.h"
 #include "keymapper/keymap_loader.h"
@@ -10,13 +11,18 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -41,7 +47,7 @@ using namespace dex_ui;
 
 namespace {
 
-static constexpr int kSidebarWidth = 42;
+static constexpr int kSidebarWidth = 38;
 static bool g_return_to_launcher = false;
 
 struct UiState {
@@ -62,6 +68,7 @@ struct UiState {
     int warmup_frames = 15;
     bool show_km_popover = false;
     bool show_settings_modal = false;
+    bool recording_active = false;
 
     FontSet fonts;
     std::unordered_map<ImGuiID, float> anim_state;
@@ -76,6 +83,59 @@ struct UiState {
 };
 
 static UiState g_ui;
+
+// Background foreground-package poller for automatic per-game profile switching
+static std::mutex g_pkg_mtx;
+static std::condition_variable g_pkg_cv;
+static std::atomic<bool> g_pkg_stop{false};
+static std::thread g_pkg_thread;
+static std::string g_pkg_serial;
+static std::unordered_map<std::string, int> g_pkg_to_profile_idx;
+static int g_pending_auto_profile_idx = -1;
+static std::string g_last_auto_pkg;
+
+static void stop_pkg_poller() {
+    g_pkg_stop.store(true);
+    g_pkg_cv.notify_all();
+    if (g_pkg_thread.joinable()) {
+        g_pkg_thread.join();
+    }
+    g_pkg_stop.store(false);
+    std::lock_guard<std::mutex> lk(g_pkg_mtx);
+    g_pending_auto_profile_idx = -1;
+    g_last_auto_pkg.clear();
+}
+
+static void start_pkg_poller(const std::string &serial) {
+    stop_pkg_poller();
+    g_pkg_serial = serial;
+    g_pkg_thread = std::thread([]() {
+        while (!g_pkg_stop.load()) {
+            bool has_rules = false;
+            {
+                std::lock_guard<std::mutex> lk(g_pkg_mtx);
+                has_rules = !g_pkg_to_profile_idx.empty();
+            }
+            if (has_rules) {
+                std::string pkg = probe_foreground_package(g_pkg_serial, &g_pkg_stop);
+                if (!g_pkg_stop.load() && !pkg.empty()) {
+                    std::lock_guard<std::mutex> lk(g_pkg_mtx);
+                    if (pkg != g_last_auto_pkg) {
+                        g_last_auto_pkg = pkg;
+                        auto it = g_pkg_to_profile_idx.find(pkg);
+                        if (it != g_pkg_to_profile_idx.end()) {
+                            g_pending_auto_profile_idx = it->second;
+                        }
+                    }
+                }
+            }
+            std::unique_lock<std::mutex> lk(g_pkg_mtx);
+            g_pkg_cv.wait_for(lk, std::chrono::milliseconds(2500), []() {
+                return g_pkg_stop.load();
+            });
+        }
+    });
+}
 
 static void show_toast(const std::string &msg) {
     g_ui.toast_msg = msg;
@@ -145,8 +205,8 @@ static void take_screenshot(const SDL_FRect &video_rect) {
     SDL_DestroySurface(surf);
 }
 
-static void open_screenshots_dir() {
-    fs::path dir = dex_km::get_exe_dir_path() / "screenshots";
+static void open_user_subdir(const char *subdir) {
+    fs::path dir = dex_km::get_exe_dir_path() / subdir;
     std::error_code ec;
     fs::create_directories(dir, ec);
 #ifdef _WIN32
@@ -169,7 +229,6 @@ static void open_screenshots_dir() {
         execvp("xdg-open", argv);
         _exit(127);
     } else if (pid > 0) {
-        // Avoid leaving zombie processes without blocking UI
         pid_t waiter = fork();
         if (waiter == 0) {
             int st = 0;
@@ -183,17 +242,32 @@ static void open_screenshots_dir() {
 #endif
 }
 
+static void open_screenshots_dir() { open_user_subdir("screenshots"); }
+static void open_recordings_dir()  { open_user_subdir("recordings"); }
+
 static void refresh_profiles() {
     g_ui.profile_files = dex_km::list_profile_files();
     g_ui.selected_profile_idx = -1;
-    if (g_ui.profile_files.empty()) return;
+    std::unordered_map<std::string, int> pkg_map;
+    if (g_ui.profile_files.empty()) {
+        std::lock_guard<std::mutex> lk(g_pkg_mtx);
+        g_pkg_to_profile_idx.clear();
+        return;
+    }
 
     for (size_t i = 0; i < g_ui.profile_files.size(); ++i) {
         std::string stem = dex_km::path_to_utf8(dex_km::path_from_utf8(g_ui.profile_files[i]).stem());
         if (!g_ui.cfg.active_profile.empty() && stem == g_ui.cfg.active_profile) {
             g_ui.selected_profile_idx = static_cast<int>(i);
-            break;
         }
+        dex_km::KeyMapProfile meta;
+        if (dex_km::load_profile(g_ui.profile_files[i], meta) && !meta.package_name.empty()) {
+            pkg_map[meta.package_name] = static_cast<int>(i);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_pkg_mtx);
+        g_pkg_to_profile_idx = std::move(pkg_map);
     }
     if (g_ui.selected_profile_idx < 0) {
         g_ui.selected_profile_idx = 0;
@@ -219,6 +293,7 @@ bool sc_ui_init(SDL_Window *window, SDL_Renderer *renderer,
     g_ui.dex_mode = opts ? opts->dex_mode : false;
     g_ui.show_sidebar = !g_ui.dex_mode; // Gaming Mode only; native DeX stays unobstructed
     g_ui.screen_power_on = opts ? !opts->turn_screen_off : true;
+    g_ui.recording_active = (opts && opts->record_filename != nullptr);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -239,6 +314,9 @@ bool sc_ui_init(SDL_Window *window, SDL_Renderer *renderer,
     }
 
     refresh_profiles();
+    if (!g_ui.dex_mode) {
+        start_pkg_poller(opts && opts->serial ? opts->serial : "");
+    }
     if (g_launch_gaming_mode) {
         dex_km::KeymapperEngine::instance().set_enabled(true);
         int L = g_ui.cfg.language;
@@ -373,6 +451,29 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
     auto &km = dex_km::KeymapperEngine::instance();
     km.set_video_rect(vrect);
 
+    // Apply pending automatic per-game profile switch (if editor is closed)
+    if (!g_ui.dex_mode && !g_ui.editor.is_open()) {
+        int auto_idx = -1;
+        {
+            std::lock_guard<std::mutex> lk(g_pkg_mtx);
+            if (g_pending_auto_profile_idx >= 0) {
+                auto_idx = g_pending_auto_profile_idx;
+                g_pending_auto_profile_idx = -1;
+            }
+        }
+        if (auto_idx >= 0 && auto_idx < static_cast<int>(g_ui.profile_files.size()) &&
+            auto_idx != g_ui.selected_profile_idx) {
+            dex_km::KeyMapProfile p;
+            if (dex_km::load_profile(g_ui.profile_files[auto_idx], p)) {
+                g_ui.selected_profile_idx = auto_idx;
+                km.set_profile(p);
+                g_ui.cfg.active_profile = p.name;
+                dex_km::save_ui_config(g_ui.cfg);
+                show_toast(std::string(tr(g_ui.cfg.language, "Auto profile: ", "Profil otomatis: ")) + p.name);
+            }
+        }
+    }
+
     if (g_ui.pending_screenshot) {
         g_ui.pending_screenshot = false;
         SDL_FRect px_rect = video_rect ? *video_rect : SDL_FRect{0, 0, 0, 0};
@@ -449,8 +550,8 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
         ImGui::SetNextWindowSize(ImVec2(static_cast<float>(kSidebarWidth), sb_h));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 8.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 10.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 6.0f));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(g_theme.rail_bg));
         ImGuiWindowFlags f = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar;
@@ -475,31 +576,11 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
 
             int L = g_ui.cfg.language;
 
-            // Group 1: Display & Volume (Top, matching MSI App Player)
-            if (sb_icon_btn("##SbFs", VecIcon::Fullscreen,
-                            tr(L, "Toggle Fullscreen (F11)", "Layar Penuh (F11)"), is_fullscreen)) {
-                g_ui.pending_toggle_fullscreen = true;
-                g_ui.layout_dirty = true;
-            }
-            if (sb_icon_btn("##SbVu", VecIcon::VolUp, tr(L, "Volume Up", "Volume Naik"))) {
-                send_keycode(AKEYCODE_VOLUME_UP);
-            }
-            if (sb_icon_btn("##SbVd", VecIcon::VolDown, tr(L, "Volume Down", "Volume Turun"))) {
-                send_keycode(AKEYCODE_VOLUME_DOWN);
-            }
-            sb_divider();
-
-            // Group 2: Game Controls, HUD Toggle, Editor, Screenshot, Screen Power, Hide
+            // Group 1: Minimal core gaming actions (4 icons)
             if (sb_icon_btn("##SbKm", VecIcon::Keymap,
                             tr(L, "Game Controls (F1 Pause)", "Kontrol Game (F1 Jeda)"),
                             km.enabled() || g_ui.show_km_popover)) {
                 g_ui.show_km_popover = !g_ui.show_km_popover;
-            }
-            if (sb_icon_btn("##SbHud", VecIcon::Eye,
-                            tr(L, "On-Screen Controls (Ctrl+Shift+H)", "HUD Kontrol (Ctrl+Shift+H)"),
-                            km.enabled() && g_ui.cfg.show_overlay)) {
-                g_ui.cfg.show_overlay = !g_ui.cfg.show_overlay;
-                dex_km::save_ui_config(g_ui.cfg);
             }
             if (sb_icon_btn("##SbEd", VecIcon::Edit,
                             tr(L, "Controls Editor", "Editor Kontrol"), g_ui.editor.is_open())) {
@@ -510,31 +591,39 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
                     g_ui.editor.open(km.profile());
                 }
             }
+            if (sb_icon_btn("##SbFs", VecIcon::Fullscreen,
+                            tr(L, "Toggle Fullscreen (F11)", "Layar Penuh (F11)"), is_fullscreen)) {
+                g_ui.pending_toggle_fullscreen = true;
+                g_ui.layout_dirty = true;
+            }
             if (sb_icon_btn("##SbSc", VecIcon::Camera,
                             tr(L, "Screenshot (Ctrl+Shift+S)", "Tangkapan Layar (Ctrl+Shift+S)"))) {
                 SDL_FRect px_rect = video_rect ? *video_rect : SDL_FRect{0, 0, 0, 0};
                 take_screenshot(px_rect);
             }
-            if (sb_icon_btn("##SbPw", VecIcon::Power,
-                            g_ui.screen_power_on ? tr(L, "Turn Phone Screen Off", "Matikan Layar HP")
-                                                 : tr(L, "Turn Phone Screen On", "Nyalakan Layar HP"),
-                            !g_ui.screen_power_on)) {
-                send_display_power(!g_ui.screen_power_on);
-            }
-            if (sb_icon_btn("##SbCol", VecIcon::Collapse,
-                            tr(L, "Hide Sidebar", "Sembunyikan Sidebar"))) {
-                g_ui.sidebar_collapsed = true;
-                g_ui.layout_dirty = true;
-            }
 
-            // Group 3: Pinned Bottom (Live FPS badge + Back / Home / Recent Apps / Settings)
-            const float bottom_block_h = (fps > 0.0f ? 24.0f : 0.0f) + 7.0f + 4.0f * (kBtnHeight + 4.0f) + 6.0f;
+            // Group 2: Pinned Bottom (REC/FPS badges + Back / Home / Recent / Info / Hide)
+            const float bottom_block_h = (g_ui.recording_active ? 26.0f : 0.0f) +
+                                         (fps > 0.0f ? 26.0f : 0.0f) + 10.0f + 5.0f * (kBtnHeight + 6.0f) + 8.0f;
             float cur_y = ImGui::GetCursorPosY();
             float target_y = sb_h - bottom_block_h;
             if (target_y > cur_y + 4.0f) {
                 ImGui::SetCursorPosY(target_y);
             } else {
                 sb_divider();
+            }
+
+            if (g_ui.recording_active) {
+                ImVec2 rp = ImGui::GetCursorScreenPos();
+                float pill_w = static_cast<float>(kSidebarWidth) - 8.0f;
+                draw_status_badge(dl, g_ui.fonts.small, ImVec2(sb_x + 4.0f, rp.y),
+                                  ImVec2(pill_w, 20.0f), "REC",
+                                  IM_COL32(255, 255, 255, 255), g_theme.danger, g_theme.danger);
+                ImGui::InvisibleButton("##SbRecTip", ImVec2(pill_w, 20.0f));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", tr(L, "Recording session to recordings/ (stops on exit)",
+                                                  "Merekam sesi ke recordings/ (berhenti saat keluar)"));
+                }
             }
 
             if (fps > 0.0f) {
@@ -562,8 +651,13 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             if (sb_icon_btn("##SbRec", VecIcon::Switcher, tr(L, "Recent Apps", "Aplikasi Terbaru"))) {
                 send_keycode(AKEYCODE_APP_SWITCH);
             }
-            if (sb_icon_btn("##SbSt", VecIcon::Settings, tr(L, "Session Info", "Info Sesi"), g_ui.show_settings_modal)) {
+            if (sb_icon_btn("##SbSt", VecIcon::Settings, tr(L, "Session Info & Tools", "Info & Alat Sesi"), g_ui.show_settings_modal)) {
                 g_ui.show_settings_modal = !g_ui.show_settings_modal;
+            }
+            if (sb_icon_btn("##SbCol", VecIcon::Collapse,
+                            tr(L, "Hide Sidebar", "Sembunyikan Sidebar"))) {
+                g_ui.sidebar_collapsed = true;
+                g_ui.layout_dirty = true;
             }
         }
         ImGui::End();
@@ -670,6 +764,16 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             ImGui::Separator();
             ImGui::Spacing();
             float bw = ImGui::GetContentRegionAvail().x;
+            float half_w = (bw - 8.0f) * 0.5f;
+            if (draw_action_button("##ModalVolDnBtn", tr(L, "Vol -", "Vol -"),
+                                   ImVec2(half_w, kBtnHeight), false, g_ui.fonts.body, g_ui.anim_state)) {
+                send_keycode(AKEYCODE_VOLUME_DOWN);
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (draw_action_button("##ModalVolUpBtn", tr(L, "Vol +", "Vol +"),
+                                   ImVec2(half_w, kBtnHeight), false, g_ui.fonts.body, g_ui.anim_state)) {
+                send_keycode(AKEYCODE_VOLUME_UP);
+            }
             if (draw_action_button("##ModalPwBtn",
                                    g_ui.screen_power_on ? tr(L, "Turn off phone screen", "Matikan layar HP")
                                                         : tr(L, "Turn on phone screen", "Nyalakan layar HP"),
@@ -679,6 +783,10 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             if (draw_action_button("##ModalScDirBtn", tr(L, "Open screenshots folder", "Buka folder screenshot"),
                                    ImVec2(bw, kBtnHeight), false, g_ui.fonts.body, g_ui.anim_state)) {
                 open_screenshots_dir();
+            }
+            if (draw_action_button("##ModalRecDirBtn", tr(L, "Open recordings folder", "Buka folder rekaman"),
+                                   ImVec2(bw, kBtnHeight), false, g_ui.fonts.body, g_ui.anim_state)) {
+                open_recordings_dir();
             }
             if (draw_action_button("##ModalLauncherBtn", tr(L, "Back to Launcher", "Kembali ke Launcher"),
                                    ImVec2(bw, kBtnHeight), true, g_ui.fonts.semibold, g_ui.anim_state)) {
@@ -712,6 +820,7 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
 
 void sc_ui_destroy(void) {
     if (!g_ui.initialized) return;
+    stop_pkg_poller();
     g_ui.editor.close();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();

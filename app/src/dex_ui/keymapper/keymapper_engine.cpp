@@ -41,6 +41,19 @@ void KeymapperEngine::init(SDL_Window *window, struct sc_controller *controller)
     controller_ = controller;
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "1");
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");
+    if (window_ && SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        int count = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&count);
+        if (ids) {
+            for (int i = 0; i < count; ++i) {
+                SDL_Gamepad *gp = SDL_OpenGamepad(ids[i]);
+                if (gp) {
+                    gamepads_[ids[i]] = gp;
+                }
+            }
+            SDL_free(ids);
+        }
+    }
     release_all_inputs();
 }
 
@@ -66,6 +79,12 @@ void KeymapperEngine::set_video_rect(const SDL_FRect &rect) {
 
 void KeymapperEngine::destroy() {
     release_all_inputs();
+    for (auto &kv : gamepads_) {
+        if (kv.second) {
+            SDL_CloseGamepad(kv.second);
+        }
+    }
+    gamepads_.clear();
     window_ = nullptr;
     controller_ = nullptr;
 }
@@ -203,6 +222,21 @@ bool KeymapperEngine::has_node_binding(SDL_Keycode key) const {
 }
 
 bool KeymapperEngine::process_event(const SDL_Event &event) {
+    if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+        if (window_ && gamepads_.find(event.gdevice.which) == gamepads_.end()) {
+            SDL_Gamepad *gp = SDL_OpenGamepad(event.gdevice.which);
+            if (gp) gamepads_[event.gdevice.which] = gp;
+        }
+        return false;
+    }
+    if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+        auto it = gamepads_.find(event.gdevice.which);
+        if (it != gamepads_.end()) {
+            if (it->second) SDL_CloseGamepad(it->second);
+            gamepads_.erase(it);
+        }
+        return false;
+    }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         if (enabled_) {
             release_all_inputs();
@@ -268,9 +302,129 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
                 return handle_mouse_motion(event.motion.xrel, event.motion.yrel);
             }
             return false;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            return handle_gamepad_axis(event.gaxis.axis, event.gaxis.value);
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            return handle_gamepad_button(event.gbutton.button, true);
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return handle_gamepad_button(event.gbutton.button, false);
         default:
             return false;
     }
+}
+
+bool KeymapperEngine::handle_gamepad_axis(uint8_t axis, int16_t value) {
+    constexpr float kDeadzone = 0.18f;
+    float norm = std::clamp(static_cast<float>(value) / 32767.0f, -1.0f, 1.0f);
+    if (std::fabs(norm) < kDeadzone) {
+        norm = 0.0f;
+    }
+
+    if (axis == SDL_GAMEPAD_AXIS_LEFTX) {
+        gp_left_x_ = norm;
+        update_gamepad_steer();
+        return true;
+    }
+    if (axis == SDL_GAMEPAD_AXIS_LEFTY) {
+        gp_left_y_ = norm;
+        update_gamepad_steer();
+        return true;
+    }
+    if (axis == SDL_GAMEPAD_AXIS_RIGHTX) {
+        gp_right_x_ = norm;
+        return profile_.mouse_move_map.enabled;
+    }
+    if (axis == SDL_GAMEPAD_AXIS_RIGHTY) {
+        gp_right_y_ = norm;
+        return profile_.mouse_move_map.enabled;
+    }
+    if (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER || axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
+        bool is_rt = (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+        bool &state = is_rt ? gp_rt_down_ : gp_lt_down_;
+        bool down = (norm > 0.45f);
+        if (down != state) {
+            state = down;
+            uint8_t btn = is_rt ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+            bool consumed = false;
+            for (size_t i = 0; i < profile_.nodes.size(); ++i) {
+                if (matches_mouse(profile_.nodes[i].key, btn)) {
+                    trigger_node_action(i, down, false, true, btn);
+                    consumed = true;
+                }
+            }
+            return consumed;
+        }
+        return false;
+    }
+    return false;
+}
+
+bool KeymapperEngine::handle_gamepad_button(uint8_t button, bool down) {
+    SDL_Keycode mapped = SDLK_UNKNOWN;
+    switch (button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH:          mapped = SDLK_SPACE; break;
+        case SDL_GAMEPAD_BUTTON_EAST:           mapped = SDLK_C;     break;
+        case SDL_GAMEPAD_BUTTON_WEST:           mapped = SDLK_R;     break;
+        case SDL_GAMEPAD_BUTTON_NORTH:          mapped = SDLK_1;     break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:  mapped = SDLK_Q;     break;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: mapped = SDLK_E;     break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:        mapped = SDLK_2;     break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:      mapped = SDLK_4;     break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:      mapped = SDLK_3;     break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:     mapped = SDLK_F;     break;
+        case SDL_GAMEPAD_BUTTON_START:          mapped = SDLK_TAB;   break;
+        default: break;
+    }
+    if (mapped == SDLK_UNKNOWN) {
+        return false;
+    }
+    return handle_key(mapped, down, false);
+}
+
+void KeymapperEngine::update_gamepad_steer() {
+    if (frame_size_.width == 0 || frame_size_.height == 0) return;
+    const KeyMapNode *sw = nullptr;
+    for (const auto &n : profile_.nodes) {
+        if (n.type == NodeType::SteerWheel) {
+            sw = &n;
+            break;
+        }
+    }
+    if (!sw) return;
+
+    float mag = std::sqrt(gp_left_x_ * gp_left_x_ + gp_left_y_ * gp_left_y_);
+    if (mag < 0.01f) {
+        if (gp_steer_pid_ != 0) {
+            pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, gp_steer_pid_,
+                             gp_steer_pos_.x, gp_steer_pos_.y, frame_size_, 0.0f, orientation_);
+            pool_.release(gp_steer_pid_);
+            gp_steer_pid_ = 0;
+        }
+        return;
+    }
+
+    float nx = gp_left_x_;
+    float ny = gp_left_y_;
+    if (mag > 1.0f) {
+        nx /= mag;
+        ny /= mag;
+    }
+    float ox = (nx < 0.0f) ? (nx * sw->left_offset) : (nx * sw->right_offset);
+    float oy = (ny < 0.0f) ? (ny * sw->up_offset) : (ny * sw->down_offset);
+    NormPos target = {
+        std::clamp(sw->center_pos.x + ox, 0.01f, 0.99f),
+        std::clamp(sw->center_pos.y + oy, 0.01f, 0.99f),
+    };
+
+    if (gp_steer_pid_ == 0) {
+        gp_steer_pid_ = pool_.alloc();
+        if (gp_steer_pid_ == 0) return;
+        pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, gp_steer_pid_,
+                         sw->center_pos.x, sw->center_pos.y, frame_size_, 1.0f, orientation_);
+    }
+    gp_steer_pos_ = target;
+    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, gp_steer_pid_,
+                     target.x, target.y, frame_size_, 1.0f, orientation_);
 }
 
 void KeymapperEngine::release_click_node(size_t idx) {
@@ -672,6 +826,17 @@ void KeymapperEngine::tick() {
 
     // Flush coalesced mouse-look deltas (~250Hz) and release idle camera finger after 150ms
     // when NOT firing, so Android's lastTouchDown stays fresh and zombie pointers never accumulate.
+    if (gp_steer_pid_ != 0 && controller_ && frame_size_.width > 0 && frame_size_.height > 0) {
+        pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, gp_steer_pid_,
+                         gp_steer_pos_.x, gp_steer_pos_.y, frame_size_, 0.0f, orientation_);
+        pool_.release(gp_steer_pid_);
+    }
+    gp_steer_pid_ = 0;
+    gp_left_x_ = gp_left_y_ = 0.0f;
+    gp_right_x_ = gp_right_y_ = 0.0f;
+    gp_lt_down_ = gp_rt_down_ = false;
+    last_gp_look_ms_ = 0;
+
     if (mouse_locked_) {
         if (look_recenter_at_ms_ != 0 && now >= look_recenter_at_ms_) {
             look_recenter_at_ms_ = 0;
@@ -685,6 +850,22 @@ void KeymapperEngine::tick() {
             (now - last_look_input_ms_ >= 150)) {
             release_mouse_look();
         }
+    }
+
+    // Continuous Right-Stick camera look (physical gamepad)
+    if (profile_.mouse_move_map.enabled &&
+        (std::fabs(gp_right_x_) > 0.01f || std::fabs(gp_right_y_) > 0.01f)) {
+        if (last_gp_look_ms_ == 0 || now - last_gp_look_ms_ >= 8) {
+            float dt_scale = last_gp_look_ms_ == 0 ? 1.0f
+                : std::clamp(static_cast<float>(now - last_gp_look_ms_) / 16.0f, 0.25f, 2.0f);
+            last_gp_look_ms_ = now;
+            if (!mouse_locked_) {
+                mouse_locked_ = true;
+            }
+            handle_mouse_motion(gp_right_x_ * 14.0f * dt_scale, gp_right_y_ * 14.0f * dt_scale);
+        }
+    } else {
+        last_gp_look_ms_ = 0;
     }
 
     // Update active drags
@@ -773,7 +954,8 @@ bool KeymapperEngine::get_steer_offset(size_t node_idx, float &dx, float &dy) co
 }
 
 bool KeymapperEngine::has_active_tasks() const {
-    return !drag_tasks_.empty() || !multi_tasks_.empty() || !pulse_tasks_.empty();
+    return !drag_tasks_.empty() || !multi_tasks_.empty() || !pulse_tasks_.empty() ||
+           std::fabs(gp_right_x_) > 0.01f || std::fabs(gp_right_y_) > 0.01f;
 }
 
 bool KeymapperEngine::needs_fast_tick() const {
