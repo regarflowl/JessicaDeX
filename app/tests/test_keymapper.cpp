@@ -1,9 +1,17 @@
 #include <cassert>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "dex_ui/adb_probe.h"
 #include "dex_ui/keymapper/keymap_loader.h"
@@ -14,6 +22,7 @@
 extern "C" {
 #include "control_msg.h"
 #include "options.h"
+#include "util/log.h"
 }
 
 namespace fs = std::filesystem;
@@ -45,6 +54,19 @@ static void test_adb_validators() {
     assert(!dex_ui::is_valid_serial("-d"));
     assert(!dex_ui::is_valid_serial("abc;id"));
     assert(!dex_ui::is_valid_serial("abc def"));
+
+    assert(dex_ui::is_valid_pair_code("123456"));
+    assert(dex_ui::is_valid_pair_code("000000"));
+    assert(!dex_ui::is_valid_pair_code("12345"));
+    assert(!dex_ui::is_valid_pair_code("1234567"));
+    assert(!dex_ui::is_valid_pair_code("12345a"));
+    assert(!dex_ui::is_valid_pair_code(""));
+
+    assert(dex_ui::is_wifi_serial("192.168.1.5:5555"));
+    assert(dex_ui::is_wifi_serial("adb-RR8X1023N7H-aBc123._adb-tls-connect._tcp"));
+    assert(dex_ui::is_wifi_serial("adb-RR8X1023N7H-aBc123._adb._tcp"));
+    assert(!dex_ui::is_wifi_serial("RR8X1023N7H"));
+    assert(!dex_ui::is_wifi_serial("emulator-5554"));
 }
 
 static void test_qt_key_map_and_utf8_loader() {
@@ -73,12 +95,21 @@ static void test_qt_key_map_and_utf8_loader() {
     n.has_drag_fire = true;
     p.nodes.push_back(n);
 
+    dex_km::KeyMapNode moba_n;
+    moba_n.type = dex_km::NodeType::MobaSkill;
+    moba_n.key = dex_km::parse_qt_key("Key_Q");
+    moba_n.pos = {0.75f, 0.78f};
+    moba_n.skill_range = 0.16f;
+    p.nodes.push_back(moba_n);
+
     assert(dex_km::save_profile(ppath, p));
     dex_km::KeyMapProfile loaded;
     assert(dex_km::load_profile(ppath, loaded));
     assert(loaded.name == p.name);
-    assert(loaded.nodes.size() == 1);
+    assert(loaded.nodes.size() == 2);
     assert(loaded.nodes[0].has_drag_fire && !loaded.nodes[0].drag_fire);
+    assert(loaded.nodes[1].type == dex_km::NodeType::MobaSkill);
+    assert(std::fabs(loaded.nodes[1].skill_range - 0.16f) < 0.001f);
     fs::remove_all(tmp_dir, ec);
 }
 
@@ -177,12 +208,147 @@ static void test_keymapper_engine_state_machine() {
     // Disconnect release_all unlocks mouse
     sc_keymapper_release_all();
     assert(!km.mouse_locked());
+
+    // ClickMulti sequential relative delays + Drag interpolation + MobaSkill directional aim
+    dex_km::KeyMapProfile p2;
+    p2.name = "advanced_nodes";
+    p2.switch_key = dex_km::parse_qt_key("Key_QuoteLeft");
+
+    dex_km::KeyMapNode multi_n;
+    multi_n.type = dex_km::NodeType::ClickMulti;
+    multi_n.key = dex_km::parse_qt_key("Key_M");
+    multi_n.click_nodes = {
+        {0, {0.2f, 0.2f}},
+        {35, {0.4f, 0.4f}},
+    };
+    p2.nodes.push_back(multi_n);
+
+    dex_km::KeyMapNode drag_n;
+    drag_n.type = dex_km::NodeType::Drag;
+    drag_n.key = dex_km::parse_qt_key("Key_G");
+    drag_n.start_pos = {0.2f, 0.5f};
+    drag_n.end_pos = {0.8f, 0.5f};
+    drag_n.drag_speed = 2.0f;
+    p2.nodes.push_back(drag_n);
+
+    dex_km::KeyMapNode moba_n;
+    moba_n.type = dex_km::NodeType::MobaSkill;
+    moba_n.key = dex_km::parse_qt_key("Key_Q");
+    moba_n.pos = {0.8f, 0.8f};
+    moba_n.skill_range = 0.15f;
+    p2.nodes.push_back(moba_n);
+
+    km.set_profile(p2);
+    km.set_video_rect({0.0f, 0.0f, 1000.0f, 500.0f});
+
+    // ClickMulti: step 0 DOWN -> 25ms UP -> +35ms step 1 DOWN -> 25ms UP
+    g_msgs.clear();
+    SDL_Event mkey{};
+    mkey.type = SDL_EVENT_KEY_DOWN;
+    mkey.key.key = SDLK_M;
+    assert(km.process_event(mkey));
+    km.tick();
+    assert(g_msgs.size() == 1 && g_msgs[0].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    km.tick();
+    assert(g_msgs.size() == 2 && g_msgs[1].inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+    std::this_thread::sleep_for(std::chrono::milliseconds(45));
+    km.tick();
+    assert(g_msgs.size() == 3 && g_msgs[2].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    km.tick();
+    assert(g_msgs.size() == 4 && g_msgs[3].inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+
+    // Drag: DOWN -> MOVE(s) -> UP
+    g_msgs.clear();
+    SDL_Event gkey{};
+    gkey.type = SDL_EVENT_KEY_DOWN;
+    gkey.key.key = SDLK_G;
+    assert(km.process_event(gkey));
+    assert(!g_msgs.empty() && g_msgs[0].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    for (int i = 0; i < 6; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        km.tick();
+    }
+    assert(g_msgs.size() >= 3);
+    assert(g_msgs.back().inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+
+    // MobaSkill: cursor at right side of center (0.9, 0.5) -> Q DOWN + MOVE right of skill pos -> Q UP
+    g_msgs.clear();
+    SDL_Event mm{};
+    mm.type = SDL_EVENT_MOUSE_MOTION;
+    mm.motion.x = 900.0f;
+    mm.motion.y = 250.0f;
+    km.process_event(mm);
+    SDL_Event qkey{};
+    qkey.type = SDL_EVENT_KEY_DOWN;
+    qkey.key.key = SDLK_Q;
+    assert(km.process_event(qkey));
+    assert(g_msgs.size() == 2);
+    assert(g_msgs[0].inject_touch_event.action == AMOTION_EVENT_ACTION_DOWN);
+    assert(g_msgs[1].inject_touch_event.action == AMOTION_EVENT_ACTION_MOVE);
+    assert(g_msgs[1].inject_touch_event.position.point.x > g_msgs[0].inject_touch_event.position.point.x);
+    qkey.type = SDL_EVENT_KEY_UP;
+    assert(km.process_event(qkey));
+    assert(g_msgs.back().inject_touch_event.action == AMOTION_EVENT_ACTION_UP);
+
     km.destroy();
+}
+
+static void test_log_file_and_last_error() {
+    fs::path log_path = fs::temp_directory_path() / "scrcpy_test_log.txt";
+    std::error_code ec;
+    fs::remove(log_path, ec);
+
+    sc_log_configure();
+    sc_log_set_file(log_path.string().c_str());
+    LOGE("Simulated test error %d", 42);
+    char buf[128] = {};
+    assert(sc_log_copy_last_error(buf, sizeof(buf)));
+    assert(std::strstr(buf, "Simulated test error 42") != nullptr);
+    sc_log_close_file();
+
+    std::ifstream ifs(log_path);
+    std::string contents((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    assert(contents.find("Simulated test error 42") != std::string::npos);
+    fs::remove(log_path, ec);
+}
+
+static void test_adb_timeout_kill() {
+#ifndef _WIN32
+    fs::path shim_dir = fs::temp_directory_path() / "scrcpy_adb_timeout_shim";
+    std::error_code ec;
+    fs::create_directories(shim_dir, ec);
+    fs::path shim = shim_dir / "adb";
+    {
+        std::ofstream ofs(shim);
+        ofs << "#!/bin/sh\nsleep 30\n";
+    }
+    chmod(shim.c_str(), 0755);
+
+    const char *old_path_c = std::getenv("PATH");
+    std::string old_path = old_path_c ? old_path_c : "";
+    std::string new_path = shim_dir.string() + ":" + old_path;
+    setenv("PATH", new_path.c_str(), 1);
+
+    auto t0 = std::chrono::steady_clock::now();
+    std::string out = dex_ui::run_adb_argv({"hang"}, 250);
+    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+
+    setenv("PATH", old_path.c_str(), 1);
+    fs::remove_all(shim_dir, ec);
+
+    (void) out;
+    assert(elapsed_ms < 1500);
+#endif
 }
 
 int main() {
     test_adb_validators();
     test_qt_key_map_and_utf8_loader();
     test_keymapper_engine_state_machine();
+    test_log_file_and_last_error();
+    test_adb_timeout_kill();
     return 0;
 }

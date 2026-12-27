@@ -20,6 +20,7 @@ public:
     void init(SDL_Window *window, struct sc_controller *controller);
     void set_frame_size(struct sc_size frame_size);
     void set_orientation(enum sc_orientation orientation);
+    void set_video_rect(const SDL_FRect &rect);
     void destroy();
 
     bool enabled() const { return enabled_; }
@@ -62,6 +63,8 @@ private:
     bool handle_mouse_motion(float xrel, float yrel);
     bool trigger_node_action(size_t idx, bool down, bool repeat, bool is_mouse_evt, uint8_t mouse_btn);
     void release_click_node(size_t idx);
+    void update_moba_skill_aim(size_t idx);
+    NormPos compute_moba_aim_target(const KeyMapNode &node) const;
 
     void update_steer_wheel(size_t idx);
     void ensure_mouse_look_down();
@@ -106,6 +109,8 @@ private:
     struct sc_controller *controller_ = nullptr;
     struct sc_size frame_size_ = {0, 0};
     enum sc_orientation orientation_ = SC_ORIENTATION_0;
+    SDL_FRect video_rect_ = {0, 0, 0, 0};
+    NormPos last_mouse_norm_ = {0.5f, 0.5f};
 
     bool enabled_ = false;
     bool paused_ = false;
@@ -117,6 +122,12 @@ private:
 
     // Node index -> active pointer_id (for KMT_CLICK)
     std::unordered_map<size_t, uint64_t> active_clicks_;
+    // Node index -> active pointer_id & last aimed pos (for KMT_MOBA_SKILL)
+    struct MobaActive {
+        uint64_t pointer_id = 0;
+        NormPos last_pos = {0.5f, 0.5f};
+    };
+    std::unordered_map<size_t, MobaActive> active_moba_;
     // Node index -> steer wheel state
     std::unordered_map<size_t, SteerState> steer_states_;
 

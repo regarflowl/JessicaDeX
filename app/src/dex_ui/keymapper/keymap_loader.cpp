@@ -236,6 +236,11 @@ bool load_profile(const std::string &path, KeyMapProfile &out) {
                 node.start_pos = read_pos(jn.value("startPos", json::object()), 0.4f, 0.5f);
                 node.end_pos = read_pos(jn.value("endPos", json::object()), 0.6f, 0.5f);
                 node.drag_speed = jn.value("dragSpeed", 1.0f);
+            } else if (type_str == "KMT_MOBA_SKILL") {
+                node.type = NodeType::MobaSkill;
+                node.key = parse_qt_key(jn.value("key", ""));
+                node.pos = read_pos(jn.value("pos", json::object()), 0.8f, 0.75f);
+                node.skill_range = std::clamp(jn.value("range", 0.14f), 0.04f, 0.35f);
             } else {
                 continue;
             }
@@ -314,6 +319,12 @@ bool save_profile(const std::string &path, const KeyMapProfile &profile) {
                 jn["startPos"] = write_pos(n.start_pos);
                 jn["endPos"] = write_pos(n.end_pos);
                 jn["dragSpeed"] = n.drag_speed;
+                break;
+            case NodeType::MobaSkill:
+                jn["type"] = "KMT_MOBA_SKILL";
+                jn["key"] = n.key.qt_name;
+                jn["pos"] = write_pos(n.pos);
+                jn["range"] = n.skill_range;
                 break;
         }
         arr.push_back(jn);

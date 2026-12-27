@@ -142,6 +142,19 @@ void render_keymap_overlay(const KeyMapProfile &profile,
                 std::string lbl = (j == 0) ? binding_label(n.key) : ("#" + std::to_string(j + 1));
                 draw_centered_text(dl, p, col_text, lbl);
             }
+        } else if (n.type == NodeType::MobaSkill) {
+            ImVec2 c = norm_to_screen(n.pos, video_rect);
+            float r = std::max(16.0f, n.skill_range * video_rect.w * 0.45f);
+            dl->AddCircle(c, r, active ? col_border_active : col_border, 24, 1.2f);
+            std::string lbl = binding_label(n.key);
+            ImVec2 tsz = ImGui::CalcTextSize(lbl.c_str());
+            float pw = std::max(26.0f, tsz.x + 12.0f);
+            float ph = std::max(22.0f, tsz.y + 8.0f);
+            ImVec2 p0(c.x - pw * 0.5f, c.y - ph * 0.5f);
+            ImVec2 p1(c.x + pw * 0.5f, c.y + ph * 0.5f);
+            dl->AddRectFilled(p0, p1, active ? col_bg_active : col_bg, 5.0f);
+            dl->AddRect(p0, p1, active ? col_border_active : col_border, 5.0f, 0, active ? 1.8f : 1.2f);
+            draw_centered_text(dl, c, col_text, lbl);
         } else {
             // MSI App Player / BlueStacks style rounded keycap pill
             ImVec2 c = norm_to_screen(n.pos, video_rect);

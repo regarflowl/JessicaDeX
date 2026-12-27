@@ -28,6 +28,7 @@ enum class NodeType {
     ClickMulti, // KMT_CLICK_MULTI
     SteerWheel, // KMT_STEER_WHEEL
     Drag,       // KMT_DRAG
+    MobaSkill,  // KMT_MOBA_SKILL (directional smart-cast toward mouse cursor)
 };
 
 struct ClickMultiItem {
@@ -53,6 +54,9 @@ struct KeyMapNode {
     NormPos start_pos;
     NormPos end_pos;
     float drag_speed = 1.0f;
+
+    // MobaSkill (directional aim toward cursor)
+    float skill_range = 0.14f;
 
     // SteerWheel (WASD joystick)
     NormPos center_pos;

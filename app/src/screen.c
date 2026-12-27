@@ -361,6 +361,9 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
 end:
     sc_ui_render(&screen->rect, screen->frame_size, screen->live_fps);
     if (sc_ui_consume_layout_dirty()) {
+        if (screen->content_size.width && screen->content_size.height) {
+            set_aspect_ratio(screen, screen->content_size);
+        }
         sc_screen_update_content_rect(screen);
     }
     sc_sdl_render_present(renderer);
@@ -1409,6 +1412,9 @@ sc_screen_render_ui_tick(struct sc_screen *screen) {
         return;
     }
     bool dirty = sc_ui_consume_layout_dirty();
+    if (dirty && screen->content_size.width && screen->content_size.height) {
+        set_aspect_ratio(screen, screen->content_size);
+    }
     if (dirty || sc_ui_needs_redraw()) {
         sc_screen_render(screen, dirty);
     }

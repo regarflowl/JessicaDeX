@@ -28,6 +28,8 @@ struct DevicePropCache {
 
 bool is_valid_serial(const std::string &s);
 bool is_valid_wifi_addr(const std::string &addr);
+bool is_valid_pair_code(const std::string &code);
+bool is_wifi_serial(const std::string &serial);
 
 void trim_crlf(std::string &s);
 void trim_ws(std::string &s);

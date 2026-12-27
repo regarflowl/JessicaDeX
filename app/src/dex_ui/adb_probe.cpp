@@ -83,6 +83,32 @@ bool is_valid_wifi_addr(const std::string &addr) {
     return true;
 }
 
+bool is_valid_pair_code(const std::string &code) {
+    if (code.size() != 6) {
+        return false;
+    }
+    for (char c : code) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_wifi_serial(const std::string &serial) {
+    if (serial.find(':') != std::string::npos) {
+        return true;
+    }
+    if (serial.find("adb-tls-connect") != std::string::npos) {
+        return true;
+    }
+    if (serial.find("._adb._tcp") != std::string::npos ||
+        serial.find("._tcp") != std::string::npos) {
+        return true;
+    }
+    return false;
+}
+
 void trim_crlf(std::string &s) {
     while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) {
         s.pop_back();
@@ -348,7 +374,7 @@ std::vector<AdbDeviceEntry> probe_adb_devices(
         AdbDeviceEntry entry;
         entry.serial = serial;
         entry.model = model;
-        entry.is_wifi = (serial.find(':') != std::string::npos);
+        entry.is_wifi = is_wifi_serial(serial);
 
         auto cit = prop_cache.find(serial);
         if (cit != prop_cache.end() && !recheck_root) {

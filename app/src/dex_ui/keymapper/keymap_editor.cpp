@@ -399,9 +399,15 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 }
             } else {
                 ImVec2 c = norm_to_px(n.pos, video_rect);
+                if (n.type == NodeType::MobaSkill) {
+                    float mr = std::max(20.0f, n.skill_range * video_rect.w * 0.45f);
+                    dl->AddCircle(c, mr, bd, 24, sel ? 2.0f : 1.2f);
+                }
                 std::string lbl = binding_label(n.key);
                 if (n.type == NodeType::ClickTwice) {
                     lbl += " 2x";
+                } else if (n.type == NodeType::MobaSkill) {
+                    lbl += " *";
                 }
                 float rad = std::max(16.0f, ImGui::CalcTextSize(lbl.c_str()).x * 0.5f + 7.0f);
                 dl->AddCircleFilled(c, rad, bg, 24);
@@ -501,6 +507,15 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
             selected_sub_idx_ = 0;
         }
+        if (ImGui::Button(tr("+ MOBA Skill Aim", "+ Skill Aim MOBA"), ImVec2(-1, 28))) {
+            KeyMapNode n;
+            n.type = NodeType::MobaSkill;
+            n.key = parse_qt_key("Key_Q");
+            n.pos = {0.78f, 0.78f};
+            n.skill_range = 0.14f;
+            draft_.nodes.push_back(n);
+            selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
+        }
 
         ImGui::Separator();
         ImGui::TextDisabled("%s", tr("Selected Control", "Kontrol Terpilih"));
@@ -589,8 +604,11 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             } else {
                 const char *type_lbl = (n.type == NodeType::Drag)
                     ? tr("Swipe / Drag", "Geser / Drag")
-                    : (n.type == NodeType::ClickTwice ? tr("Hold-Toggle (2x Tap)", "Tahan-Toggle (2x Tap)")
-                                                      : tr("Tap / Click", "Ketuk / Tap"));
+                    : (n.type == NodeType::ClickTwice
+                        ? tr("Hold-Toggle (2x Tap)", "Tahan-Toggle (2x Tap)")
+                        : (n.type == NodeType::MobaSkill
+                            ? tr("MOBA Skill Aim", "Skill Aim MOBA")
+                            : tr("Tap / Click", "Ketuk / Tap")));
                 ImGui::Text("%s", type_lbl);
                 std::string btn = (rebind_target_ == RebindTarget::NodeKey)
                                       ? tr("Press any key...", "Tekan tombol...")
@@ -600,6 +618,8 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 }
                 if (n.type == NodeType::Drag) {
                     ImGui::SliderFloat(tr("Speed", "Kecepatan"), &n.drag_speed, 0.2f, 4.0f, "%.1f");
+                } else if (n.type == NodeType::MobaSkill) {
+                    ImGui::SliderFloat(tr("Aim Range", "Jarak Aim"), &n.skill_range, 0.05f, 0.30f, "%.2f");
                 } else if (n.type == NodeType::Click) {
                     if (ImGui::Checkbox(tr("Drag camera on fire", "Geser kamera saat tembak"), &n.drag_fire)) {
                         n.has_drag_fire = true;

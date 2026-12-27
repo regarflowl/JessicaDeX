@@ -60,6 +60,10 @@ void KeymapperEngine::set_orientation(enum sc_orientation orientation) {
     }
 }
 
+void KeymapperEngine::set_video_rect(const SDL_FRect &rect) {
+    video_rect_ = rect;
+}
+
 void KeymapperEngine::destroy() {
     release_all_inputs();
     window_ = nullptr;
@@ -157,6 +161,7 @@ void KeymapperEngine::release_all_inputs() {
     set_mouse_locked(false);
     drag_fire_pid_ = 0;
     active_clicks_.clear();
+    active_moba_.clear();
     steer_states_.clear();
     drag_tasks_.clear();
     multi_tasks_.clear();
@@ -250,6 +255,15 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
         case SDL_EVENT_MOUSE_BUTTON_UP:
             return handle_mouse_button(event.button.button, false);
         case SDL_EVENT_MOUSE_MOTION:
+            if (video_rect_.w > 1.0f && video_rect_.h > 1.0f) {
+                last_mouse_norm_.x = std::clamp((event.motion.x - video_rect_.x) / video_rect_.w, 0.0f, 1.0f);
+                last_mouse_norm_.y = std::clamp((event.motion.y - video_rect_.y) / video_rect_.h, 0.0f, 1.0f);
+            }
+            if (!mouse_locked_ && !active_moba_.empty()) {
+                for (const auto &kv : active_moba_) {
+                    update_moba_skill_aim(kv.first);
+                }
+            }
             if (mouse_locked_ && profile_.mouse_move_map.enabled) {
                 return handle_mouse_motion(event.motion.xrel, event.motion.yrel);
             }
@@ -272,6 +286,42 @@ void KeymapperEngine::release_click_node(size_t idx) {
                      up_pos.x, up_pos.y, frame_size_, 0.0f, orientation_);
     pool_.release(it->second);
     active_clicks_.erase(it);
+}
+
+NormPos KeymapperEngine::compute_moba_aim_target(const KeyMapNode &node) const {
+    float dx = last_mouse_norm_.x - 0.5f;
+    float dy = last_mouse_norm_.y - 0.5f;
+    float aspect = (frame_size_.height > 0)
+        ? (static_cast<float>(frame_size_.width) / static_cast<float>(frame_size_.height))
+        : 1.777f;
+    // Correct aspect ratio so skill aim circle is isotropic in screen pixels
+    float adx = dx * aspect;
+    float ady = dy;
+    float len = std::sqrt(adx * adx + ady * ady);
+    float rx = node.skill_range;
+    float ry = node.skill_range * aspect;
+    if (len < 1e-4f) {
+        return node.pos;
+    }
+    // Scale proportionally inside [0..0.45] radius from center, clamped to full skill_range
+    float mag = std::min(1.0f, len / 0.45f);
+    float ux = adx / len;
+    float uy = ady / len;
+    return NormPos{
+        std::clamp(node.pos.x + ux * rx * mag, 0.01f, 0.99f),
+        std::clamp(node.pos.y + uy * ry * mag, 0.01f, 0.99f),
+    };
+}
+
+void KeymapperEngine::update_moba_skill_aim(size_t idx) {
+    auto it = active_moba_.find(idx);
+    if (it == active_moba_.end() || idx >= profile_.nodes.size()) {
+        return;
+    }
+    NormPos target = compute_moba_aim_target(profile_.nodes[idx]);
+    it->second.last_pos = target;
+    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, it->second.pointer_id,
+                     target.x, target.y, frame_size_, 1.0f, orientation_);
 }
 
 bool KeymapperEngine::trigger_node_action(size_t idx, bool down, bool repeat,
@@ -341,6 +391,29 @@ bool KeymapperEngine::trigger_node_action(size_t idx, bool down, bool repeat,
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
                              task.start.x, task.start.y, frame_size_, 1.0f, orientation_);
             drag_tasks_.push_back(task);
+        }
+    } else if (node.type == NodeType::MobaSkill) {
+        if (down) {
+            if (active_moba_.find(idx) == active_moba_.end()) {
+                uint64_t pid = pool_.alloc();
+                if (pid != 0) {
+                    NormPos target = compute_moba_aim_target(node);
+                    active_moba_[idx] = MobaActive{pid, target};
+                    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
+                                     node.pos.x, node.pos.y, frame_size_, 1.0f, orientation_);
+                    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, pid,
+                                     target.x, target.y, frame_size_, 1.0f, orientation_);
+                }
+            }
+        } else {
+            auto it = active_moba_.find(idx);
+            if (it != active_moba_.end()) {
+                pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->second.pointer_id,
+                                 it->second.last_pos.x, it->second.last_pos.y,
+                                 frame_size_, 0.0f, orientation_);
+                pool_.release(it->second.pointer_id);
+                active_moba_.erase(it);
+            }
         }
     }
     return true;
@@ -681,6 +754,9 @@ bool KeymapperEngine::is_node_active(size_t node_idx) const {
     if (active_clicks_.find(node_idx) != active_clicks_.end()) {
         return true;
     }
+    if (active_moba_.find(node_idx) != active_moba_.end()) {
+        return true;
+    }
     auto it = steer_states_.find(node_idx);
     return it != steer_states_.end() && it->second.pointer_id != 0;
 }
@@ -718,6 +794,12 @@ void sc_keymapper_set_frame_size(struct sc_size frame_size) {
 
 void sc_keymapper_set_orientation(enum sc_orientation orientation) {
     dex_km::KeymapperEngine::instance().set_orientation(orientation);
+}
+
+void sc_keymapper_set_video_rect(const SDL_FRect *video_rect) {
+    if (video_rect) {
+        dex_km::KeymapperEngine::instance().set_video_rect(*video_rect);
+    }
 }
 
 bool sc_keymapper_process_event(const SDL_Event *event) {
