@@ -17,53 +17,120 @@ using nlohmann::json;
 
 namespace dex_km {
 
-std::string get_exe_dir() {
+fs::path path_from_utf8(const std::string &utf8) {
 #ifdef _WIN32
-    wchar_t buf[MAX_PATH];
-    DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    if (len > 0 && len < MAX_PATH) {
-        return fs::path(buf).parent_path().u8string();
+    if (utf8.empty()) {
+        return fs::path();
     }
-    return ".";
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                                   static_cast<int>(utf8.size()), nullptr, 0);
+    if (wlen <= 0) {
+        return fs::path();
+    }
+    std::wstring wstr(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                        static_cast<int>(utf8.size()), wstr.data(), wlen);
+    return fs::path(wstr);
 #else
-    char buf[4096];
-    ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (len > 0) {
-        buf[len] = '\0';
-        return fs::path(buf).parent_path().string();
-    }
-    return ".";
+    return fs::path(utf8);
 #endif
 }
 
-std::string get_profiles_dir() {
-    fs::path dir = fs::path(get_exe_dir()) / "profiles";
-    if (!fs::exists(dir)) {
+std::string path_to_utf8(const fs::path &p) {
+#ifdef _WIN32
+    std::wstring wstr = p.wstring();
+    if (wstr.empty()) {
+        return "";
+    }
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(),
+                                   static_cast<int>(wstr.size()),
+                                   nullptr, 0, nullptr, nullptr);
+    if (ulen <= 0) {
+        return "";
+    }
+    std::string out(static_cast<size_t>(ulen), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(),
+                        static_cast<int>(wstr.size()),
+                        out.data(), ulen, nullptr, nullptr);
+    return out;
+#else
+    return p.string();
+#endif
+}
+
+fs::path get_exe_dir_path() {
+#ifdef _WIN32
+    std::wstring buf(1024, L'\0');
+    while (buf.size() <= 32768) {
+        DWORD len = GetModuleFileNameW(nullptr, buf.data(),
+                                       static_cast<DWORD>(buf.size()));
+        if (len == 0) {
+            return fs::path(L".");
+        }
+        if (len < buf.size()) {
+            buf.resize(len);
+            return fs::path(buf).parent_path();
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return fs::path(L".");
+#else
+    std::string buf(1024, '\0');
+    while (buf.size() <= 32768) {
+        ssize_t len = readlink("/proc/self/exe", buf.data(), buf.size() - 1);
+        if (len <= 0) {
+            return fs::path(".");
+        }
+        if (static_cast<size_t>(len) < buf.size() - 1) {
+            buf.resize(static_cast<size_t>(len));
+            return fs::path(buf).parent_path();
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return fs::path(".");
+#endif
+}
+
+fs::path get_profiles_dir_path() {
+    fs::path dir = get_exe_dir_path() / "profiles";
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) {
         // Fallback when running from build dir (e.g., ./run x)
         fs::path dev_dir = fs::path("app/data/profiles");
-        if (fs::exists(dev_dir)) {
-            return dev_dir.string();
+        if (fs::exists(dev_dir, ec)) {
+            return dev_dir;
         }
-        std::error_code ec;
         fs::create_directories(dir, ec);
     }
-    return dir.string();
+    return dir;
+}
+
+fs::path get_config_file_path() {
+    return get_exe_dir_path() / "config.json";
+}
+
+std::string get_exe_dir() {
+    return path_to_utf8(get_exe_dir_path());
+}
+
+std::string get_profiles_dir() {
+    return path_to_utf8(get_profiles_dir_path());
 }
 
 std::string get_config_path() {
-    return (fs::path(get_exe_dir()) / "config.json").string();
+    return path_to_utf8(get_config_file_path());
 }
 
 std::vector<std::string> list_profile_files() {
     std::vector<std::string> files;
     std::error_code ec;
-    fs::path dir(get_profiles_dir());
+    fs::path dir = get_profiles_dir_path();
     if (!fs::exists(dir, ec)) {
         return files;
     }
     for (const auto &entry : fs::directory_iterator(dir, ec)) {
         if (entry.is_regular_file() && entry.path().extension() == ".json") {
-            files.push_back(entry.path().string());
+            files.push_back(path_to_utf8(entry.path()));
         }
     }
     std::sort(files.begin(), files.end());
@@ -84,7 +151,8 @@ static json write_pos(const NormPos &p) {
 }
 
 bool load_profile(const std::string &path, KeyMapProfile &out) {
-    std::ifstream ifs(path);
+    fs::path fp = path_from_utf8(path);
+    std::ifstream ifs(fp);
     if (!ifs.is_open()) {
         return false;
     }
@@ -97,7 +165,7 @@ bool load_profile(const std::string &path, KeyMapProfile &out) {
 
     out = KeyMapProfile{};
     out.file_path = path;
-    out.name = fs::path(path).stem().string();
+    out.name = path_to_utf8(fp.stem());
     out.switch_key = parse_qt_key(j.value("switchKey", "Key_QuoteLeft"));
 
     if (j.contains("mouseMoveMap") && j["mouseMoveMap"].is_object()) {
@@ -240,9 +308,10 @@ bool save_profile(const std::string &path, const KeyMapProfile &profile) {
     }
     j["keyMapNodes"] = arr;
 
+    fs::path fp = path_from_utf8(path);
     std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    std::ofstream ofs(path);
+    fs::create_directories(fp.parent_path(), ec);
+    std::ofstream ofs(fp);
     if (!ofs.is_open()) {
         return false;
     }
@@ -252,7 +321,7 @@ bool save_profile(const std::string &path, const KeyMapProfile &profile) {
 
 UiConfig load_ui_config() {
     UiConfig cfg;
-    std::ifstream ifs(get_config_path());
+    std::ifstream ifs(get_config_file_path());
     if (!ifs.is_open()) {
         return cfg;
     }
@@ -304,7 +373,7 @@ bool save_ui_config(const UiConfig &cfg) {
         {"light_theme", cfg.light_theme},
         {"accent_palette", cfg.accent_palette},
     };
-    std::ofstream ofs(get_config_path());
+    std::ofstream ofs(get_config_file_path());
     if (!ofs.is_open()) {
         return false;
     }

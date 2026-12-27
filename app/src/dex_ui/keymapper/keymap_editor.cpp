@@ -584,8 +584,8 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             std::string nm = name_buf_;
             if (nm.empty()) nm = "custom_profile";
             draft_.name = nm;
-            fs::path path = fs::path(get_profiles_dir()) / (nm + ".json");
-            draft_.file_path = path.string();
+            fs::path path = get_profiles_dir_path() / path_from_utf8(nm + ".json");
+            draft_.file_path = path_to_utf8(path);
             if (save_profile(draft_.file_path, draft_)) {
                 status_msg_ = as_new ? ("Saved as " + nm + ".json") : ("Saved " + nm + ".json");
                 if (on_saved) on_saved(draft_);

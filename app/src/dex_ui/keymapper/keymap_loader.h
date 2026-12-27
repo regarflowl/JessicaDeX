@@ -2,10 +2,18 @@
 #define SCRCPY_DEX_KEYMAP_LOADER_H
 
 #include "keymap_types.h"
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace dex_km {
+
+std::filesystem::path path_from_utf8(const std::string &utf8);
+std::string path_to_utf8(const std::filesystem::path &p);
+
+std::filesystem::path get_exe_dir_path();
+std::filesystem::path get_profiles_dir_path();
+std::filesystem::path get_config_file_path();
 
 std::string get_exe_dir();
 std::string get_profiles_dir();

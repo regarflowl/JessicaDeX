@@ -16,6 +16,7 @@ void sc_keymapper_init(SDL_Window *window, struct sc_controller *controller);
 void sc_keymapper_set_frame_size(struct sc_size frame_size);
 bool sc_keymapper_process_event(const SDL_Event *event);
 void sc_keymapper_tick(void);
+void sc_keymapper_release_all(void);
 void sc_keymapper_destroy(void);
 
 #ifdef __cplusplus

@@ -61,7 +61,9 @@ void render_keymap_overlay(const KeyMapProfile &profile,
                            const SDL_FRect &video_rect,
                            float opacity,
                            bool mouse_locked,
-                           int accent_palette) {
+                           int accent_palette,
+                           bool user_paused,
+                           int lang) {
     if (opacity <= 0.0f || video_rect.w <= 10.0f || video_rect.h <= 10.0f) {
         return;
     }
@@ -71,8 +73,9 @@ void render_keymap_overlay(const KeyMapProfile &profile,
                      ImVec2(video_rect.x + video_rect.w, video_rect.y + video_rect.h), true);
 
     const auto &eng = KeymapperEngine::instance();
-    uint8_t a_bg = static_cast<uint8_t>(std::clamp(opacity * 210.0f, 0.0f, 255.0f));
-    uint8_t a_fg = static_cast<uint8_t>(std::clamp(opacity * 255.0f, 0.0f, 255.0f));
+    float eff_opacity = user_paused ? (opacity * 0.35f) : opacity;
+    uint8_t a_bg = static_cast<uint8_t>(std::clamp(eff_opacity * 210.0f, 0.0f, 255.0f));
+    uint8_t a_fg = static_cast<uint8_t>(std::clamp(eff_opacity * 255.0f, 0.0f, 255.0f));
     uint8_t ar, ag, ab, ahr, ahg, ahb;
     get_accent_rgb(accent_palette, ar, ag, ab, ahr, ahg, ahb);
 
@@ -145,8 +148,20 @@ void render_keymap_overlay(const KeyMapProfile &profile,
         }
     }
 
-    // Top-center FPS Aim Lock status pill
-    if (mouse_locked && profile.mouse_move_map.enabled) {
+    // Top-center status pill (Paused for chat or FPS Aim Lock ON)
+    if (user_paused) {
+        std::string sw_lbl = binding_label(profile.switch_key);
+        std::string pill = (lang == 1)
+            ? ("Keymapper DIJEDA (Chat) - Tekan F1 atau Ctrl+" + sw_lbl + " untuk lanjut")
+            : ("Keymapper PAUSED (Chat) - Press F1 or Ctrl+" + sw_lbl + " to resume");
+        ImVec2 sz = ImGui::CalcTextSize(pill.c_str());
+        float cx = video_rect.x + video_rect.w * 0.5f;
+        ImVec2 pmin(cx - sz.x * 0.5f - 12.0f, video_rect.y + 10.0f);
+        ImVec2 pmax(cx + sz.x * 0.5f + 12.0f, video_rect.y + 10.0f + sz.y + 8.0f);
+        dl->AddRectFilled(pmin, pmax, IM_COL32(23, 25, 30, 236), 12.0f);
+        dl->AddRect(pmin, pmax, IM_COL32(251, 191, 36, 235), 12.0f, 0, 1.3f);
+        dl->AddText(ImVec2(pmin.x + 12.0f, pmin.y + 4.0f), IM_COL32(251, 191, 36, 255), pill.c_str());
+    } else if (mouse_locked && profile.mouse_move_map.enabled) {
         std::string pill = "Aim Lock ON - Press " + binding_label(profile.switch_key) + " or Esc to release";
         ImVec2 sz = ImGui::CalcTextSize(pill.c_str());
         float cx = video_rect.x + video_rect.w * 0.5f;

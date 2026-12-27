@@ -799,6 +799,8 @@ error_destroy_renderer:
         SDL_GL_DestroyContext(screen->gl_context);
     }
 #endif
+    sc_keymapper_destroy();
+    sc_ui_destroy();
     SDL_DestroyRenderer(screen->renderer);
 error_destroy_window:
     SDL_DestroyWindow(screen->window);
@@ -1313,6 +1315,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
         case SC_EVENT_DEVICE_DISCONNECTED:
             assert(!screen->disconnected);
             screen->disconnected = true;
+            sc_keymapper_release_all();
             if (!screen->window_shown) {
                 // No window open
                 return true;

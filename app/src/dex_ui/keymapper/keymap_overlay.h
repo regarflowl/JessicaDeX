@@ -10,7 +10,9 @@ void render_keymap_overlay(const KeyMapProfile &profile,
                            const SDL_FRect &video_rect,
                            float opacity,
                            bool mouse_locked,
-                           int accent_palette = 0);
+                           int accent_palette = 0,
+                           bool user_paused = false,
+                           int lang = 0);
 
 void render_crosshair(const SDL_FRect &video_rect, const UiConfig &cfg);
 

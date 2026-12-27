@@ -55,6 +55,8 @@ main_scrcpy(int argc, char *argv[]) {
 
     bool term_title_saved = false;
     bool launch_gui = false;
+    char log_path[1024] = {0};
+    bool log_file_opened = false;
 
     if (!scrcpy_init_from_argv(&args, argc, argv)) {
         ret = SCRCPY_EXIT_FAILURE;
@@ -89,6 +91,9 @@ main_scrcpy(int argc, char *argv[]) {
             ret = SCRCPY_EXIT_SUCCESS;
             goto end;
         }
+        if (sc_ui_get_log_path(log_path, sizeof(log_path))) {
+            log_file_opened = sc_log_set_file(log_path);
+        }
     }
 
 #ifdef HAVE_V4L2
@@ -120,16 +125,49 @@ net_cleanup:
 
 end:
     if (launch_gui && ret == SCRCPY_EXIT_FAILURE) {
-        SDL_ShowSimpleMessageBox(
-            SDL_MESSAGEBOX_ERROR,
-            "JessicaDeX",
-            "Session failed to start.\n\n"
-            "Check that:\n"
-            "- Phone is connected and USB Debugging is authorized\n"
-            "- Root access (su) is granted for Samsung DeX mode\n"
-            "- No other JessicaDeX session is running",
-            NULL);
+        char last_err[512] = {0};
+        sc_log_copy_last_error(last_err, sizeof(last_err));
+        char msg[1792];
+        if (last_err[0] && log_file_opened) {
+            snprintf(msg, sizeof(msg),
+                     "Session failed to start.\n\n"
+                     "Error: %s\n\n"
+                     "Log file: %s\n\n"
+                     "Check that:\n"
+                     "- Phone is connected and USB Debugging is authorized\n"
+                     "- Root access (su) is granted for Samsung DeX mode\n"
+                     "- No other JessicaDeX session is running",
+                     last_err, log_path);
+        } else if (last_err[0]) {
+            snprintf(msg, sizeof(msg),
+                     "Session failed to start.\n\n"
+                     "Error: %s\n\n"
+                     "Check that:\n"
+                     "- Phone is connected and USB Debugging is authorized\n"
+                     "- Root access (su) is granted for Samsung DeX mode\n"
+                     "- No other JessicaDeX session is running",
+                     last_err);
+        } else if (log_file_opened) {
+            snprintf(msg, sizeof(msg),
+                     "Session failed to start.\n\n"
+                     "Log file: %s\n\n"
+                     "Check that:\n"
+                     "- Phone is connected and USB Debugging is authorized\n"
+                     "- Root access (su) is granted for Samsung DeX mode\n"
+                     "- No other JessicaDeX session is running",
+                     log_path);
+        } else {
+            snprintf(msg, sizeof(msg),
+                     "Session failed to start.\n\n"
+                     "Check that:\n"
+                     "- Phone is connected and USB Debugging is authorized\n"
+                     "- Root access (su) is granted for Samsung DeX mode\n"
+                     "- No other JessicaDeX session is running");
+        }
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "JessicaDeX", msg, NULL);
     }
+
+    sc_log_close_file();
 
     if (args.pause_on_exit == SC_PAUSE_ON_EXIT_TRUE ||
             (args.pause_on_exit == SC_PAUSE_ON_EXIT_IF_ERROR &&

@@ -35,6 +35,13 @@ bool sc_controller_push_msg(struct sc_controller *controller,
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -689,7 +696,7 @@ static void take_screenshot(const SDL_FRect &video_rect) {
         return;
     }
 
-    fs::path dir = fs::path(dex_km::get_exe_dir()) / "screenshots";
+    fs::path dir = dex_km::get_exe_dir_path() / "screenshots";
     std::error_code ec;
     fs::create_directories(dir, ec);
 
@@ -705,7 +712,7 @@ static void take_screenshot(const SDL_FRect &video_rect) {
                   tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                   tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
     fs::path out = dir / fname;
-    if (SDL_SavePNG(surf, out.string().c_str())) {
+    if (SDL_SavePNG(surf, dex_km::path_to_utf8(out).c_str())) {
         show_toast(std::string("Saved ") + fname);
     } else {
         show_toast("Could not save screenshot");
@@ -714,14 +721,40 @@ static void take_screenshot(const SDL_FRect &video_rect) {
 }
 
 static void open_screenshots_dir() {
-    fs::path dir = fs::path(dex_km::get_exe_dir()) / "screenshots";
+    fs::path dir = dex_km::get_exe_dir_path() / "screenshots";
     std::error_code ec;
     fs::create_directories(dir, ec);
 #ifdef _WIN32
-    ShellExecuteA(nullptr, "open", dir.string().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", dir.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
-    std::string cmd = "xdg-open \"" + dir.string() + "\" >/dev/null 2>&1 &";
-    std::system(cmd.c_str());
+    std::string dir_str = dir.string();
+    pid_t pid = fork();
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        char *const argv[] = {
+            const_cast<char *>("xdg-open"),
+            const_cast<char *>(dir_str.c_str()),
+            nullptr,
+        };
+        execvp("xdg-open", argv);
+        _exit(127);
+    } else if (pid > 0) {
+        // Avoid leaving zombie processes without blocking UI
+        pid_t waiter = fork();
+        if (waiter == 0) {
+            int st = 0;
+            waitpid(pid, &st, 0);
+            _exit(0);
+        } else if (waiter > 0) {
+            int st = 0;
+            waitpid(waiter, &st, WNOHANG);
+        }
+    }
 #endif
 }
 
@@ -731,7 +764,7 @@ static void refresh_profiles() {
     if (g_ui.profile_files.empty()) return;
 
     for (size_t i = 0; i < g_ui.profile_files.size(); ++i) {
-        std::string stem = fs::path(g_ui.profile_files[i]).stem().string();
+        std::string stem = dex_km::path_to_utf8(dex_km::path_from_utf8(g_ui.profile_files[i]).stem());
         if (!g_ui.cfg.active_profile.empty() && stem == g_ui.cfg.active_profile) {
             g_ui.selected_profile_idx = static_cast<int>(i);
             break;
@@ -754,53 +787,277 @@ struct AdbDeviceEntry {
     bool has_root = false;
 };
 
-static std::string run_adb_cmd(const std::string &args) {
-    std::string output;
+struct DevicePropCache {
+    std::string android_ver;
+    bool has_root = false;
+};
+
+static bool is_valid_serial(const std::string &s) {
+    if (s.empty() || s.size() > 128 || s[0] == '-') {
+        return false;
+    }
+    for (unsigned char c : s) {
+        bool ok = (c >= '0' && c <= '9') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= 'A' && c <= 'Z') ||
+                  c == '.' || c == '_' || c == '-' || c == ':';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_valid_wifi_addr(const std::string &addr) {
+    if (addr.empty() || addr.size() > 64 || addr[0] == '-') {
+        return false;
+    }
+    size_t colon_count = 0;
+    size_t colon_pos = std::string::npos;
+    for (size_t i = 0; i < addr.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(addr[i]);
+        bool ok = (c >= '0' && c <= '9') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= 'A' && c <= 'Z') ||
+                  c == '.' || c == '_' || c == '-' || c == ':';
+        if (!ok) {
+            return false;
+        }
+        if (c == ':') {
+            ++colon_count;
+            colon_pos = i;
+        }
+    }
+    if (colon_count > 1) {
+        return false;
+    }
+    if (colon_count == 1) {
+        if (colon_pos == 0 || colon_pos + 1 >= addr.size()) {
+            return false;
+        }
+        unsigned long port = 0;
+        for (size_t i = colon_pos + 1; i < addr.size(); ++i) {
+            char c = addr[i];
+            if (c < '0' || c > '9') {
+                return false;
+            }
+            port = port * 10 + static_cast<unsigned long>(c - '0');
+            if (port > 65535) {
+                return false;
+            }
+        }
+        if (port == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 #ifdef _WIN32
-    fs::path adb_path = fs::path(dex_km::get_exe_dir()) / "adb.exe";
-    std::string cmd = fs::exists(adb_path)
-                          ? ("\"" + adb_path.string() + "\" " + args)
-                          : ("adb.exe " + args);
+static std::wstring utf8_to_wide(const std::string &utf8) {
+    if (utf8.empty()) return {};
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                                   static_cast<int>(utf8.size()), nullptr, 0);
+    if (wlen <= 0) return {};
+    std::wstring out(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
+                        static_cast<int>(utf8.size()), out.data(), wlen);
+    return out;
+}
+
+static std::wstring quote_win_arg(const std::wstring &arg) {
+    if (arg.empty()) {
+        return L"\"\"";
+    }
+    if (arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        return arg;
+    }
+    std::wstring out;
+    out.push_back(L'"');
+    size_t backslashes = 0;
+    for (wchar_t ch : arg) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+            backslashes = 0;
+        } else {
+            out.append(backslashes, L'\\');
+            out.push_back(ch);
+            backslashes = 0;
+        }
+    }
+    out.append(backslashes * 2, L'\\');
+    out.push_back(L'"');
+    return out;
+}
+#endif
+
+static std::string run_adb_argv(const std::vector<std::string> &args,
+                                uint32_t timeout_ms = 3000,
+                                const std::atomic<bool> *cancel = nullptr) {
+    static constexpr size_t kMaxOutputBytes = 65536;
+    std::string output;
+    const auto start = std::chrono::steady_clock::now();
+
+#ifdef _WIN32
+    fs::path adb_path = dex_km::get_exe_dir_path() / L"adb.exe";
+    std::error_code ec;
+    std::wstring adb_exe = fs::exists(adb_path, ec) ? adb_path.wstring() : L"adb.exe";
+    std::wstring cmdline = quote_win_arg(adb_exe);
+    for (const auto &a : args) {
+        cmdline.push_back(L' ');
+        cmdline += quote_win_arg(utf8_to_wide(a));
+    }
 
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE hRead = nullptr, hWrite = nullptr;
     if (CreatePipe(&hRead, &hWrite, &sa, 0)) {
         SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
-        STARTUPINFOA si{};
+        STARTUPINFOW si{};
         si.cb = sizeof(si);
         si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
         si.wShowWindow = SW_HIDE;
         si.hStdOutput = hWrite;
         si.hStdError = hWrite;
         PROCESS_INFORMATION pi{};
-        std::string mutable_cmd = cmd;
-        if (CreateProcessA(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
+        std::vector<wchar_t> mutable_cmd(cmdline.begin(), cmdline.end());
+        mutable_cmd.push_back(L'\0');
+        if (CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             CloseHandle(hWrite);
+            hWrite = nullptr;
             char buf[512];
-            DWORD n = 0;
-            while (ReadFile(hRead, buf, sizeof(buf) - 1, &n, nullptr) && n > 0) {
-                buf[n] = '\0';
-                output += buf;
+            for (;;) {
+                DWORD avail = 0;
+                while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                    DWORD to_read = std::min<DWORD>(avail, sizeof(buf));
+                    DWORD n = 0;
+                    if (!ReadFile(hRead, buf, to_read, &n, nullptr) || n == 0) {
+                        break;
+                    }
+                    if (output.size() < kMaxOutputBytes) {
+                        size_t take = std::min<size_t>(n, kMaxOutputBytes - output.size());
+                        output.append(buf, take);
+                    }
+                }
+                DWORD wait_rc = WaitForSingleObject(pi.hProcess, 25);
+                if (wait_rc == WAIT_OBJECT_0) {
+                    // Drain remaining bytes after process exit
+                    while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                        DWORD to_read = std::min<DWORD>(avail, sizeof(buf));
+                        DWORD n = 0;
+                        if (!ReadFile(hRead, buf, to_read, &n, nullptr) || n == 0) {
+                            break;
+                        }
+                        if (output.size() < kMaxOutputBytes) {
+                            size_t take = std::min<size_t>(n, kMaxOutputBytes - output.size());
+                            output.append(buf, take);
+                        }
+                    }
+                    break;
+                }
+                auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start).count();
+                if (elapsed >= static_cast<long long>(timeout_ms) || (cancel && cancel->load())) {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 200);
+                    break;
+                }
             }
-            WaitForSingleObject(pi.hProcess, 4000);
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
-        } else {
-            CloseHandle(hWrite);
         }
+        if (hWrite) CloseHandle(hWrite);
         CloseHandle(hRead);
     }
 #else
-    std::string cmd = "adb " + args + " 2>&1";
-    FILE *fp = popen(cmd.c_str(), "r");
-    if (fp) {
-        char buf[512];
-        while (fgets(buf, sizeof(buf), fp)) {
-            output += buf;
-        }
-        pclose(fp);
+    int pipefd[2] = {-1, -1};
+    if (pipe(pipefd) != 0) {
+        return output;
     }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return output;
+    }
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        dup2(pipefd[1], STDERR_FILENO);
+        close(pipefd[1]);
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            close(devnull);
+        }
+        std::vector<char *> c_argv;
+        c_argv.reserve(args.size() + 2);
+        c_argv.push_back(const_cast<char *>("adb"));
+        for (const auto &a : args) {
+            c_argv.push_back(const_cast<char *>(a.c_str()));
+        }
+        c_argv.push_back(nullptr);
+        execvp("adb", c_argv.data());
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    int flags = fcntl(pipefd[0], F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+    }
+
+    char buf[512];
+    bool timed_out = false;
+    bool eof = false;
+    while (!eof) {
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        if (elapsed >= static_cast<long long>(timeout_ms) || (cancel && cancel->load())) {
+            timed_out = true;
+            break;
+        }
+        int remaining = static_cast<int>(std::min<long long>(50, static_cast<long long>(timeout_ms) - elapsed));
+        if (remaining < 1) remaining = 1;
+
+        struct pollfd pfd{};
+        pfd.fd = pipefd[0];
+        pfd.events = POLLIN | POLLHUP;
+        int rc = poll(&pfd, 1, remaining);
+        if (rc > 0) {
+            for (;;) {
+                ssize_t n = read(pipefd[0], buf, sizeof(buf));
+                if (n > 0) {
+                    if (output.size() < kMaxOutputBytes) {
+                        size_t take = std::min<size_t>(static_cast<size_t>(n), kMaxOutputBytes - output.size());
+                        output.append(buf, take);
+                    }
+                } else if (n == 0) {
+                    eof = true;
+                    break;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    break;
+                } else if (errno == EINTR) {
+                    continue;
+                } else {
+                    eof = true;
+                    break;
+                }
+            }
+        } else if (rc < 0 && errno != EINTR) {
+            break;
+        }
+    }
+
+    if (timed_out) {
+        kill(pid, SIGKILL);
+    }
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
 #endif
     return output;
 }
@@ -811,22 +1068,44 @@ static void trim_crlf(std::string &s) {
     }
 }
 
-static std::vector<AdbDeviceEntry> probe_adb_devices(
-    std::unordered_map<std::string, std::string> &ver_cache) {
-    std::vector<AdbDeviceEntry> list;
-    std::string output = run_adb_cmd("devices -l");
+static void trim_ws(std::string &s) {
+    size_t start = 0;
+    while (start < s.size() && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
+        ++start;
+    }
+    if (start > 0) {
+        s.erase(0, start);
+    }
+    trim_crlf(s);
+}
 
+static std::vector<AdbDeviceEntry> probe_adb_devices(
+    std::unordered_map<std::string, DevicePropCache> &prop_cache,
+    bool recheck_root,
+    const std::atomic<bool> *cancel) {
+    std::vector<AdbDeviceEntry> list;
+    std::string output = run_adb_argv({"devices", "-l"}, 2500, cancel);
+    if (cancel && cancel->load()) {
+        return list;
+    }
+
+    std::unordered_map<std::string, bool> seen;
     std::istringstream iss(output);
     std::string line;
     while (std::getline(iss, line)) {
+        if (cancel && cancel->load()) {
+            break;
+        }
         if (line.empty() || line.rfind("List of", 0) == 0 || line.rfind("*", 0) == 0) {
             continue;
         }
         std::istringstream ls(line);
         std::string serial, state;
-        if (!(ls >> serial >> state) || state != "device") {
+        if (!(ls >> serial >> state) || state != "device" || !is_valid_serial(serial)) {
             continue;
         }
+        seen[serial] = true;
+
         std::string model = serial;
         std::string tok;
         while (ls >> tok) {
@@ -842,26 +1121,34 @@ static std::vector<AdbDeviceEntry> probe_adb_devices(
         entry.model = model;
         entry.is_wifi = (serial.find(':') != std::string::npos);
 
-        auto vit = ver_cache.find(serial);
-        if (vit != ver_cache.end()) {
-            entry.android_ver = vit->second;
-            // Always re-check root status live so KernelSU/Magisk grants update in real time
-            std::string id_out = run_adb_cmd("-s " + serial + " shell \"su -c id 2>/dev/null\"");
-            entry.has_root = (id_out.find("uid=0(") != std::string::npos);
+        auto cit = prop_cache.find(serial);
+        if (cit != prop_cache.end() && !recheck_root) {
+            entry.android_ver = cit->second.android_ver;
+            entry.has_root = cit->second.has_root;
         } else {
-            std::string props = run_adb_cmd("-s " + serial +
-                " shell \"getprop ro.build.version.release; su -c id 2>/dev/null\"");
+            std::string props = run_adb_argv(
+                {"-s", serial, "shell", "getprop ro.build.version.release; su -c id 2>/dev/null"},
+                2500, cancel);
             std::istringstream piss(props);
             std::string rel;
             if (std::getline(piss, rel)) {
                 trim_crlf(rel);
                 entry.android_ver = rel;
             }
-            ver_cache[serial] = entry.android_ver;
             entry.has_root = (props.find("uid=0(") != std::string::npos);
+            prop_cache[serial] = DevicePropCache{entry.android_ver, entry.has_root};
         }
 
         list.push_back(entry);
+    }
+
+    // Drop disconnected serials so replugging re-probes properties and root
+    for (auto it = prop_cache.begin(); it != prop_cache.end();) {
+        if (seen.find(it->first) == seen.end()) {
+            it = prop_cache.erase(it);
+        } else {
+            ++it;
+        }
     }
     return list;
 }
@@ -907,16 +1194,21 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     std::condition_variable dev_cv;
     std::atomic<bool> stop_probe{false};
     std::atomic<bool> force_probe{false};
+    std::atomic<bool> force_recheck_root{false};
     std::vector<AdbDeviceEntry> shared_devices;
     std::vector<AdbDeviceEntry> devices;
     int selected_dev = -1;
     std::string selected_serial;
 
     std::thread probe_thread([&]() {
-        std::unordered_map<std::string, std::string> ver_cache;
+        std::unordered_map<std::string, DevicePropCache> prop_cache;
         while (!stop_probe.load()) {
             force_probe.store(false);
-            auto found = probe_adb_devices(ver_cache);
+            bool recheck_root = force_recheck_root.exchange(false);
+            auto found = probe_adb_devices(prop_cache, recheck_root, &stop_probe);
+            if (stop_probe.load()) {
+                break;
+            }
             {
                 std::lock_guard<std::mutex> lk(dev_mtx);
                 shared_devices = std::move(found);
@@ -941,7 +1233,11 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                                                             : saved_cfg.launcher_custom_display.c_str());
     char wifi_buf[64] = {};
     std::snprintf(wifi_buf, sizeof(wifi_buf), "%s", saved_cfg.last_wifi_addr.c_str());
+    std::mutex wifi_mtx;
     std::string wifi_status;
+    std::string wifi_connected_addr;
+    std::atomic<bool> wifi_connecting{false};
+    std::thread wifi_thread;
 
     const char *dex_res_values[] = {
         "1920x1080/160", "1920x1080/240", "2560x1440/200", "1280x720/160", nullptr,
@@ -1083,30 +1379,76 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             ImGui::SetNextItemWidth(rail_w - 76.0f);
             ImGui::InputTextWithHint("##WifiAddr", "IP:5555", wifi_buf, sizeof(wifi_buf));
             ImGui::SetCursorScreenPos(ImVec2(rail_w - 58.0f, wifi_y + 18.0f));
-            if (draw_action_button("##WifiBtn", tr(lang, "Link", "Konek"), ImVec2(44.0f, 26.0f), false, fonts.small, anims)) {
+            if (draw_action_button("##WifiBtn",
+                                   wifi_connecting.load() ? "..." : tr(lang, "Link", "Konek"),
+                                   ImVec2(44.0f, 26.0f), false, fonts.small, anims)
+                && !wifi_connecting.load()) {
                 std::string addr = wifi_buf;
+                trim_ws(addr);
                 if (!addr.empty()) {
                     if (addr.find(':') == std::string::npos) addr += ":5555";
-                    std::string out = run_adb_cmd("connect " + addr);
-                    if (out.find("connected to") != std::string::npos) {
-                        wifi_status = "ok";
-                        saved_cfg.last_wifi_addr = addr;
-                        dex_km::save_ui_config(saved_cfg);
-                        force_probe.store(true);
-                        dev_cv.notify_all();
+                    if (!is_valid_wifi_addr(addr)) {
+                        std::lock_guard<std::mutex> wlk(wifi_mtx);
+                        wifi_status = "invalid";
                     } else {
-                        wifi_status = "err";
+                        if (wifi_thread.joinable()) {
+                            wifi_thread.join();
+                        }
+                        wifi_connecting.store(true);
+                        {
+                            std::lock_guard<std::mutex> wlk(wifi_mtx);
+                            wifi_status = "connecting";
+                        }
+                        wifi_thread = std::thread([&, addr]() {
+                            std::string out = run_adb_argv({"connect", addr}, 4000, &stop_probe);
+                            bool ok = (out.find("connected to") != std::string::npos);
+                            {
+                                std::lock_guard<std::mutex> wlk(wifi_mtx);
+                                wifi_status = ok ? "ok" : "err";
+                                if (ok) {
+                                    wifi_connected_addr = addr;
+                                }
+                            }
+                            wifi_connecting.store(false);
+                            if (ok) {
+                                force_recheck_root.store(true);
+                                force_probe.store(true);
+                                dev_cv.notify_all();
+                            }
+                        });
                     }
                 }
             }
-            if (!wifi_status.empty()) {
+            std::string cur_wifi_status;
+            std::string connected_addr_to_save;
+            {
+                std::lock_guard<std::mutex> wlk(wifi_mtx);
+                cur_wifi_status = wifi_status;
+                if (!wifi_connected_addr.empty()) {
+                    connected_addr_to_save = std::move(wifi_connected_addr);
+                    wifi_connected_addr.clear();
+                }
+            }
+            if (!connected_addr_to_save.empty()) {
+                saved_cfg.last_wifi_addr = connected_addr_to_save;
+                dex_km::save_ui_config(saved_cfg);
+            }
+            if (!cur_wifi_status.empty()) {
                 ImGui::SetCursorScreenPos(ImVec2(14.0f, wifi_y + 47.0f));
                 ImGui::PushFont(fonts.small);
-                bool ok = (wifi_status == "ok");
-                ImGui::TextColored(ok ? ImVec4(0.20f, 0.78f, 0.42f, 1.0f)
-                                      : ImVec4(0.92f, 0.45f, 0.30f, 1.0f),
-                                   "%s", ok ? tr(lang, "Connected", "Terhubung")
-                                            : tr(lang, "Failed", "Gagal"));
+                if (cur_wifi_status == "ok") {
+                    ImGui::TextColored(ImVec4(0.20f, 0.78f, 0.42f, 1.0f),
+                                       "%s", tr(lang, "Connected", "Terhubung"));
+                } else if (cur_wifi_status == "connecting") {
+                    ImGui::TextColored(g_theme.muted_vec,
+                                       "%s", tr(lang, "Connecting...", "Menyambungkan..."));
+                } else if (cur_wifi_status == "invalid") {
+                    ImGui::TextColored(ImVec4(0.92f, 0.45f, 0.30f, 1.0f),
+                                       "%s", tr(lang, "Invalid address", "Alamat tidak valid"));
+                } else {
+                    ImGui::TextColored(ImVec4(0.92f, 0.45f, 0.30f, 1.0f),
+                                       "%s", tr(lang, "Failed", "Gagal"));
+                }
                 ImGui::PopFont();
             }
 
@@ -1128,11 +1470,28 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 const char *conn_tag = devices[selected_dev].is_wifi ? "Wi-Fi" : "USB";
                 ImGui::PushFont(fonts.small);
                 ImVec2 tsz = ImGui::CalcTextSize(conn_tag);
-                float bx = rail_w - 20.0f - tsz.x - 8.0f;
-                dl->AddRectFilled(ImVec2(bx, dev_y), ImVec2(rail_w - 20.0f, dev_y + tsz.y + 4.0f),
+                float tag_right = rail_w - 40.0f;
+                float bx = tag_right - tsz.x - 8.0f;
+                dl->AddRectFilled(ImVec2(bx, dev_y), ImVec2(tag_right, dev_y + tsz.y + 4.0f),
                                   g_theme.ctrl_bg, 4.0f);
                 dl->AddText(ImVec2(bx + 4.0f, dev_y + 2.0f), g_theme.text_sec, conn_tag);
                 ImGui::PopFont();
+            }
+
+            // Refresh device & root status button
+            ImVec2 ref_pos(rail_w - 36.0f, dev_y - 2.0f);
+            ImGui::SetCursorScreenPos(ref_pos);
+            if (ImGui::InvisibleButton("##RefreshDevBtn", ImVec2(20.0f, 20.0f))) {
+                force_recheck_root.store(true);
+                force_probe.store(true);
+                dev_cv.notify_all();
+            }
+            bool ref_hov = ImGui::IsItemHovered();
+            draw_icon(dl, fonts.icons, VecIcon::Refresh,
+                      ImVec2(ref_pos.x + 10.0f, ref_pos.y + 10.0f), 11.5f,
+                      ref_hov ? g_theme.accent_hov : g_theme.icon_muted);
+            if (ref_hov) {
+                ImGui::SetTooltip("%s", tr(lang, "Refresh device & root status", "Muat ulang perangkat & status root"));
             }
 
             ImGui::PushFont(fonts.small);
@@ -1364,9 +1723,17 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 ImGui::Spacing();
 
                 float bw_sw = 116.0f;
-                float bw_ok = 72.0f;
-                ImGui::SetCursorPosX(360.0f - 18.0f - bw_sw - 8.0f - bw_ok);
+                float bw_rc = 86.0f;
+                float bw_ok = 66.0f;
+                ImGui::SetCursorPosX(360.0f - 18.0f - bw_sw - 8.0f - bw_rc - 8.0f - bw_ok);
                 if (draw_action_button("##NrCloseBtn", tr(lang, "Close", "Tutup"), ImVec2(bw_ok, 30.0f), false, fonts.body, anims)) {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                if (draw_action_button("##NrRecheckBtn", tr(lang, "Recheck", "Cek Lagi"), ImVec2(bw_rc, 30.0f), false, fonts.body, anims)) {
+                    force_recheck_root.store(true);
+                    force_probe.store(true);
+                    dev_cv.notify_all();
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::SameLine(0.0f, 8.0f);
@@ -1418,6 +1785,9 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
 
     stop_probe.store(true);
     dev_cv.notify_all();
+    if (wifi_thread.joinable()) {
+        wifi_thread.join();
+    }
     if (probe_thread.joinable()) {
         probe_thread.join();
     }
@@ -1627,7 +1997,8 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
     // 1. Keymap HUD Overlay + Center Crosshair (Gaming Mode)
     if (km.enabled() && g_ui.cfg.show_overlay && !g_ui.editor.is_open()) {
         dex_km::render_keymap_overlay(km.profile(), vrect, g_ui.cfg.overlay_opacity,
-                                      km.mouse_locked(), g_ui.cfg.accent_palette);
+                                      km.mouse_locked(), g_ui.cfg.accent_palette,
+                                      km.user_paused(), g_ui.cfg.language);
     }
     if (!g_ui.dex_mode && g_ui.cfg.show_crosshair && !g_ui.editor.is_open()) {
         dex_km::render_crosshair(vrect, g_ui.cfg);
@@ -1798,17 +2169,26 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             if (draw_native_switch("##KmEnableSw", &en, g_ui.anim_state)) {
                 km.set_enabled(en);
             }
+            if (en) {
+                ImGui::TextDisabled("%s", tr(L, "Chat pause: F1 or Ctrl+~", "Jeda chat: F1 atau Ctrl+~"));
+                if (km.user_paused()) {
+                    if (draw_action_button("##KmResumeBtn", tr(L, "Resume keymapper", "Lanjutkan keymapper"),
+                                           ImVec2(224.0f, 26.0f), false, g_ui.fonts.small, g_ui.anim_state)) {
+                        km.set_user_paused(false);
+                    }
+                }
+            }
 
             ImGui::Spacing();
             ImGui::TextDisabled("%s", tr(L, "Profile", "Profil"));
             std::string cur = (g_ui.selected_profile_idx >= 0 &&
                                g_ui.selected_profile_idx < static_cast<int>(g_ui.profile_files.size()))
-                                  ? fs::path(g_ui.profile_files[g_ui.selected_profile_idx]).stem().string()
+                                  ? dex_km::path_to_utf8(dex_km::path_from_utf8(g_ui.profile_files[g_ui.selected_profile_idx]).stem())
                                   : "(none)";
             ImGui::SetNextItemWidth(-1);
             if (ImGui::BeginCombo("##KmProfile", cur.c_str())) {
                 for (int i = 0; i < static_cast<int>(g_ui.profile_files.size()); ++i) {
-                    std::string stem = fs::path(g_ui.profile_files[i]).stem().string();
+                    std::string stem = dex_km::path_to_utf8(dex_km::path_from_utf8(g_ui.profile_files[i]).stem());
                     if (ImGui::Selectable(stem.c_str(), i == g_ui.selected_profile_idx)) {
                         g_ui.selected_profile_idx = i;
                         dex_km::KeyMapProfile p;
@@ -1933,6 +2313,18 @@ bool sc_ui_needs_redraw(void) {
            g_ui.editor.is_open() || g_ui.show_km_popover || g_ui.show_settings_modal ||
            dex_km::KeymapperEngine::instance().has_active_tasks() ||
            (!g_ui.toast_msg.empty() && SDL_GetTicks() < g_ui.toast_until_ms);
+}
+
+bool sc_ui_get_log_path(char *buf, size_t size) {
+    if (!buf || size == 0) {
+        return false;
+    }
+    std::string p = dex_km::path_to_utf8(dex_km::get_exe_dir_path() / "jessicadex.log");
+    if (p.empty() || p.size() >= size) {
+        return false;
+    }
+    std::memcpy(buf, p.c_str(), p.size() + 1);
+    return true;
 }
 
 }

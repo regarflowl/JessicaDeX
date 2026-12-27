@@ -2,6 +2,7 @@
 #define SCRCPY_DEX_UI_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <SDL3/SDL.h>
 
 #include "coords.h"
@@ -43,6 +44,9 @@ bool sc_ui_consume_fullscreen_toggle(void);
 
 // Returns true if UI or keymapper needs periodic redraws even without new video frames.
 bool sc_ui_needs_redraw(void);
+
+// Writes UTF-8 path to jessicadex.log next to the executable into buf.
+bool sc_ui_get_log_path(char *buf, size_t size);
 
 #ifdef __cplusplus
 }

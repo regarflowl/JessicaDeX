@@ -27,6 +27,12 @@ public:
     bool paused() const { return paused_; }
     void set_paused(bool paused);
 
+    bool user_paused() const { return user_paused_; }
+    void set_user_paused(bool paused);
+    void toggle_user_paused();
+
+    void release_all_inputs();
+
     bool mouse_locked() const { return mouse_locked_; }
     void set_mouse_locked(bool locked);
 
@@ -45,9 +51,9 @@ public:
 private:
     KeymapperEngine() = default;
 
-    void release_all_inputs();
     bool matches_binding(const KeyBinding &b, SDL_Keycode key) const;
     bool matches_mouse(const KeyBinding &b, uint8_t button) const;
+    bool has_node_binding(SDL_Keycode key) const;
 
     bool handle_key(SDL_Keycode key, bool down, bool repeat);
     bool handle_mouse_button(uint8_t button, bool down);
@@ -92,6 +98,7 @@ private:
 
     bool enabled_ = false;
     bool paused_ = false;
+    bool user_paused_ = false;
     bool mouse_locked_ = false;
 
     KeyMapProfile profile_;

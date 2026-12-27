@@ -38,4 +38,13 @@ sc_log_windows_error(const char *prefix, int error);
 void
 sc_log_configure(void);
 
+bool
+sc_log_set_file(const char *utf8_path);
+
+void
+sc_log_close_file(void);
+
+size_t
+sc_log_copy_last_error(char *buf, size_t size);
+
 #endif

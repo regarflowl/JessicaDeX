@@ -7,7 +7,9 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <libavutil/log.h>
+#include <SDL3/SDL_mutex.h>
 
 static SDL_LogPriority
 log_level_sc_to_sdl(enum sc_log_level level) {
@@ -137,6 +139,35 @@ static const char *const sc_sdl_log_priority_names[SDL_LOG_PRIORITY_COUNT] = {
     [SDL_LOG_PRIORITY_CRITICAL] = "CRITICAL",
 };
 
+static SDL_Mutex *sc_log_mutex = NULL;
+static FILE *sc_log_file = NULL;
+static char sc_log_last_error[512] = "";
+
+static FILE *
+sc_log_fopen_utf8(const char *utf8_path) {
+    if (!utf8_path || !*utf8_path) {
+        return NULL;
+    }
+#ifdef _WIN32
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, NULL, 0);
+    if (wlen <= 0) {
+        return NULL;
+    }
+    wchar_t *wpath = malloc((size_t) wlen * sizeof(wchar_t));
+    if (!wpath) {
+        return NULL;
+    }
+    FILE *fp = NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, wpath, wlen) > 0) {
+        fp = _wfopen(wpath, L"w");
+    }
+    free(wpath);
+    return fp;
+#else
+    return fopen(utf8_path, "w");
+#endif
+}
+
 static void SDLCALL
 sc_sdl_log_print(void *userdata, int category, SDL_LogPriority priority,
                  const char *message) {
@@ -146,7 +177,21 @@ sc_sdl_log_print(void *userdata, int category, SDL_LogPriority priority,
     FILE *out = priority < SDL_LOG_PRIORITY_WARN ? stdout : stderr;
     assert(priority < SDL_LOG_PRIORITY_COUNT);
     const char *prio_name = sc_sdl_log_priority_names[priority];
+
+    if (sc_log_mutex) {
+        SDL_LockMutex(sc_log_mutex);
+    }
     fprintf(out, "%s: %s\n", prio_name, message);
+    if (sc_log_file) {
+        fprintf(sc_log_file, "%s: %s\n", prio_name, message);
+        fflush(sc_log_file);
+    }
+    if (priority >= SDL_LOG_PRIORITY_ERROR && message && *message) {
+        snprintf(sc_log_last_error, sizeof(sc_log_last_error), "%s", message);
+    }
+    if (sc_log_mutex) {
+        SDL_UnlockMutex(sc_log_mutex);
+    }
 }
 
 void
@@ -154,8 +199,66 @@ sc_log_configure(void) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
+    if (!sc_log_mutex) {
+        sc_log_mutex = SDL_CreateMutex();
+    }
 
     SDL_SetLogOutputFunction(sc_sdl_log_print, NULL);
     // Redirect FFmpeg logs to SDL logs
     av_log_set_callback(sc_av_log_callback);
+}
+
+bool
+sc_log_set_file(const char *utf8_path) {
+    if (!sc_log_mutex) {
+        sc_log_mutex = SDL_CreateMutex();
+    }
+    if (sc_log_mutex) {
+        SDL_LockMutex(sc_log_mutex);
+    }
+    if (sc_log_file) {
+        fclose(sc_log_file);
+        sc_log_file = NULL;
+    }
+    sc_log_last_error[0] = '\0';
+    sc_log_file = sc_log_fopen_utf8(utf8_path);
+    bool ok = sc_log_file != NULL;
+    if (sc_log_mutex) {
+        SDL_UnlockMutex(sc_log_mutex);
+    }
+    return ok;
+}
+
+void
+sc_log_close_file(void) {
+    if (sc_log_mutex) {
+        SDL_LockMutex(sc_log_mutex);
+    }
+    if (sc_log_file) {
+        fclose(sc_log_file);
+        sc_log_file = NULL;
+    }
+    if (sc_log_mutex) {
+        SDL_UnlockMutex(sc_log_mutex);
+    }
+}
+
+size_t
+sc_log_copy_last_error(char *buf, size_t size) {
+    if (!buf || size == 0) {
+        return 0;
+    }
+    if (sc_log_mutex) {
+        SDL_LockMutex(sc_log_mutex);
+    }
+    size_t len = strnlen(sc_log_last_error, sizeof(sc_log_last_error));
+    if (len >= size) {
+        len = size - 1;
+    }
+    memcpy(buf, sc_log_last_error, len);
+    buf[len] = '\0';
+    if (sc_log_mutex) {
+        SDL_UnlockMutex(sc_log_mutex);
+    }
+    return len;
 }

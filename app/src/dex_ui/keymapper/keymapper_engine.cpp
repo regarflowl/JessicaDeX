@@ -33,6 +33,11 @@ void KeymapperEngine::init(SDL_Window *window, struct sc_controller *controller)
 }
 
 void KeymapperEngine::set_frame_size(struct sc_size frame_size) {
+    if (frame_size_.width != 0 &&
+        (frame_size_.width != frame_size.width || frame_size_.height != frame_size.height)) {
+        // Release active touches using the previous frame dimensions before switching
+        release_all_inputs();
+    }
     frame_size_ = frame_size;
 }
 
@@ -47,6 +52,7 @@ void KeymapperEngine::set_enabled(bool on) {
     if (!on) {
         release_all_inputs();
     }
+    user_paused_ = false;
     enabled_ = on;
 }
 
@@ -56,6 +62,18 @@ void KeymapperEngine::set_paused(bool paused) {
         release_all_inputs();
     }
     paused_ = paused;
+}
+
+void KeymapperEngine::set_user_paused(bool paused) {
+    if (user_paused_ == paused) return;
+    if (paused) {
+        release_all_inputs();
+    }
+    user_paused_ = paused;
+}
+
+void KeymapperEngine::toggle_user_paused() {
+    set_user_paused(!user_paused_);
 }
 
 bool KeymapperEngine::has_active_mouse_click() const {
@@ -112,6 +130,7 @@ void KeymapperEngine::set_mouse_locked(bool locked) {
 
 void KeymapperEngine::set_profile(const KeyMapProfile &p) {
     release_all_inputs();
+    user_paused_ = false;
     profile_ = p;
 }
 
@@ -137,6 +156,27 @@ bool KeymapperEngine::matches_mouse(const KeyBinding &b, uint8_t button) const {
     return b.is_mouse() && b.mouse_button == button;
 }
 
+bool KeymapperEngine::has_node_binding(SDL_Keycode key) const {
+    if (profile_.mouse_move_map.enabled &&
+        profile_.mouse_move_map.small_eyes.enabled &&
+        matches_binding(profile_.mouse_move_map.small_eyes.key, key)) {
+        return true;
+    }
+    for (const auto &node : profile_.nodes) {
+        if (node.type == NodeType::SteerWheel) {
+            if (matches_binding(node.up_key, key) ||
+                matches_binding(node.down_key, key) ||
+                matches_binding(node.left_key, key) ||
+                matches_binding(node.right_key, key)) {
+                return true;
+            }
+        } else if (matches_binding(node.key, key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool KeymapperEngine::process_event(const SDL_Event &event) {
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         if (enabled_) {
@@ -146,6 +186,25 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
     }
 
     if (!enabled_ || paused_ || !controller_) {
+        return false;
+    }
+
+    // Chat-suspend hotkey: Ctrl+<switchKey>, or bare F1 when F1 is not bound by the profile
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        bool ctrl_held = (event.key.mod & SDL_KMOD_CTRL) != 0;
+        bool is_ctrl_switch = ctrl_held && matches_binding(profile_.switch_key, event.key.key);
+        bool is_f1_toggle = (!ctrl_held && event.key.key == SDLK_F1 &&
+                             !has_node_binding(SDLK_F1) &&
+                             !matches_binding(profile_.switch_key, SDLK_F1));
+        if (is_ctrl_switch || is_f1_toggle) {
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+                toggle_user_paused();
+            }
+            return true;
+        }
+    }
+
+    if (user_paused_) {
         return false;
     }
 
@@ -477,7 +536,7 @@ void KeymapperEngine::update_steer_wheel(size_t idx) {
 }
 
 void KeymapperEngine::tick() {
-    if (!enabled_ || paused_ || !controller_) return;
+    if (!enabled_ || paused_ || user_paused_ || !controller_) return;
 
     uint64_t now = SDL_GetTicks();
 
@@ -589,6 +648,10 @@ bool sc_keymapper_process_event(const SDL_Event *event) {
 
 void sc_keymapper_tick(void) {
     dex_km::KeymapperEngine::instance().tick();
+}
+
+void sc_keymapper_release_all(void) {
+    dex_km::KeymapperEngine::instance().release_all_inputs();
 }
 
 void sc_keymapper_destroy(void) {
