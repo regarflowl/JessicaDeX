@@ -16,6 +16,9 @@ std::string sdl_mouse_to_qt(uint8_t button);
 // Short display label for HUD badges (e.g. "W", "Space", "LMB", "~")
 std::string binding_label(const KeyBinding &b);
 
+// Physical US scancode fallback for non-Latin keyboard layouts
+SDL_Keycode scancode_to_us_keycode(SDL_Scancode sc);
+
 } // namespace dex_km
 
 #endif

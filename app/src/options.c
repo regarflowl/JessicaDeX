@@ -129,6 +129,7 @@ const struct scrcpy_options scrcpy_options_default = {
     .root_mode = false,
     .dex_mode = false,
     .gui_mode = false,
+    .dim_screen = false,
 };
 
 enum sc_orientation

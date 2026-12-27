@@ -22,7 +22,8 @@ public:
     void render(const SDL_FRect &video_rect,
                 float sidebar_width,
                 UiConfig &ui_cfg,
-                const std::function<void(const KeyMapProfile &)> &on_saved);
+                const std::function<void(const KeyMapProfile &)> &on_saved,
+                const std::function<void(const std::string &)> &on_deleted = nullptr);
 
 private:
     enum class DragTarget {
@@ -57,6 +58,7 @@ private:
     int selected_sub_idx_ = -1; // sub-node index for ClickMulti
     DragTarget drag_target_ = DragTarget::None;
     RebindTarget rebind_target_ = RebindTarget::None;
+    bool confirm_delete_ = false;
 };
 
 } // namespace dex_km

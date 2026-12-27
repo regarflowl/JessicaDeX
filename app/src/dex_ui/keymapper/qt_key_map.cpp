@@ -63,6 +63,28 @@ static const KeyEntry kKeyTable[] = {
     {"Key_Down", SDLK_DOWN, "Down"},
     {"Key_Left", SDLK_LEFT, "Left"},
     {"Key_Right", SDLK_RIGHT, "Right"},
+    {"Key_Insert", SDLK_INSERT, "Ins"},
+    {"Key_Home", SDLK_HOME, "Home"},
+    {"Key_End", SDLK_END, "End"},
+    {"Key_PageUp", SDLK_PAGEUP, "PgUp"},
+    {"Key_PageDown", SDLK_PAGEDOWN, "PgDn"},
+
+    {"Key_Num0", SDLK_KP_0, "Num0"},
+    {"Key_Num1", SDLK_KP_1, "Num1"},
+    {"Key_Num2", SDLK_KP_2, "Num2"},
+    {"Key_Num3", SDLK_KP_3, "Num3"},
+    {"Key_Num4", SDLK_KP_4, "Num4"},
+    {"Key_Num5", SDLK_KP_5, "Num5"},
+    {"Key_Num6", SDLK_KP_6, "Num6"},
+    {"Key_Num7", SDLK_KP_7, "Num7"},
+    {"Key_Num8", SDLK_KP_8, "Num8"},
+    {"Key_Num9", SDLK_KP_9, "Num9"},
+    {"Key_NumEnter", SDLK_KP_ENTER, "NumEnt"},
+    {"Key_NumPlus", SDLK_KP_PLUS, "Num+"},
+    {"Key_NumMinus", SDLK_KP_MINUS, "Num-"},
+    {"Key_NumMultiply", SDLK_KP_MULTIPLY, "Num*"},
+    {"Key_NumDivide", SDLK_KP_DIVIDE, "Num/"},
+    {"Key_NumDecimal", SDLK_KP_PERIOD, "Num."},
 };
 
 } // namespace
@@ -156,6 +178,22 @@ std::string binding_label(const KeyBinding &b) {
         return b.qt_name;
     }
     return "?";
+}
+
+SDL_Keycode scancode_to_us_keycode(SDL_Scancode sc) {
+    if (sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) {
+        return static_cast<SDL_Keycode>(SDLK_A + (sc - SDL_SCANCODE_A));
+    }
+    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) {
+        return static_cast<SDL_Keycode>(SDLK_1 + (sc - SDL_SCANCODE_1));
+    }
+    if (sc == SDL_SCANCODE_0) {
+        return SDLK_0;
+    }
+    if (sc == SDL_SCANCODE_GRAVE) {
+        return SDLK_GRAVE;
+    }
+    return SDLK_UNKNOWN;
 }
 
 } // namespace dex_km

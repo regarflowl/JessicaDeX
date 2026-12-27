@@ -39,6 +39,10 @@ public final class DexSessionManager {
     }
 
     public boolean start() {
+        return start(true);
+    }
+
+    public boolean start(boolean registerShutdownHook) {
         int uid = Process.myUid();
         if (uid != 0) {
             Ln.w("dex_mode requested, but running as uid=" + uid + " (expected 0); skipping DeX session setup");
@@ -73,7 +77,9 @@ public final class DexSessionManager {
 
         saveState(Os.getpid(), originalValues);
         active = true;
-        Runtime.getRuntime().addShutdownHook(new Thread(this::restore, "dex-session-restore"));
+        if (registerShutdownHook) {
+            Runtime.getRuntime().addShutdownHook(new Thread(this::restore, "dex-session-restore"));
+        }
         return true;
     }
 
@@ -140,7 +146,7 @@ public final class DexSessionManager {
                 String line = reader.readLine();
                 saved[i] = line != null ? line.trim() : SENTINEL_SKIP;
             }
-            if (ownerPid > 0 && ownerPid != Os.getpid() && new File("/proc/" + ownerPid).exists()) {
+            if (ownerPid > 0 && ownerPid != Os.getpid() && isScrcpyProcessAlive(ownerPid)) {
                 Ln.w("Another DeX session (pid=" + ownerPid + ") is already active; preserving its Settings.Global snapshot");
                 return ALREADY_ACTIVE;
             }
@@ -149,6 +155,30 @@ public final class DexSessionManager {
         } catch (Exception e) {
             Ln.w("Ignoring unreadable DeX state file: " + e.getMessage());
             return null;
+        }
+    }
+
+    private static boolean isScrcpyProcessAlive(int pid) {
+        File procDir = new File("/proc/" + pid);
+        if (!procDir.exists()) {
+            return false;
+        }
+        File cmdlineFile = new File(procDir, "cmdline");
+        try (FileInputStream fis = new FileInputStream(cmdlineFile)) {
+            byte[] buf = new byte[512];
+            int n = fis.read(buf);
+            if (n <= 0) {
+                return false;
+            }
+            for (int i = 0; i < n; ++i) {
+                if (buf[i] == 0) {
+                    buf[i] = ' ';
+                }
+            }
+            String cmdline = new String(buf, 0, n, StandardCharsets.UTF_8);
+            return cmdline.contains("app_process") || cmdline.contains("scrcpy");
+        } catch (IOException e) {
+            return false;
         }
     }
 

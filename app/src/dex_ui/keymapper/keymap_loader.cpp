@@ -351,8 +351,14 @@ UiConfig load_ui_config() {
         cfg.launcher_res_idx = j.value("launcher_res_idx", 0);
         cfg.launcher_fps_idx = j.value("launcher_fps_idx", 0);
         cfg.launcher_br_idx = j.value("launcher_br_idx", 0);
+        cfg.launcher_gaming_res_idx = j.value("launcher_gaming_res_idx", 0);
+        cfg.launcher_gaming_fps_idx = j.value("launcher_gaming_fps_idx", cfg.launcher_fps_idx);
+        cfg.launcher_gaming_br_idx = j.value("launcher_gaming_br_idx", 1);
+        cfg.launcher_gaming_custom_size = j.value("launcher_gaming_custom_size", "1600");
         cfg.launcher_audio = j.value("launcher_audio", true);
         cfg.launcher_screen_off = j.value("launcher_screen_off", true);
+        cfg.launcher_dex_screen_mode = j.value("launcher_dex_screen_mode", cfg.launcher_screen_off ? 2 : 0);
+        cfg.launcher_gaming_screen_mode = j.value("launcher_gaming_screen_mode", 0);
         cfg.launcher_custom_display = j.value("launcher_custom_display", "1920x1080/160");
         cfg.last_wifi_addr = j.value("last_wifi_addr", "");
         cfg.language = j.value("language", 0);
@@ -377,8 +383,14 @@ bool save_ui_config(const UiConfig &cfg) {
         {"launcher_res_idx", cfg.launcher_res_idx},
         {"launcher_fps_idx", cfg.launcher_fps_idx},
         {"launcher_br_idx", cfg.launcher_br_idx},
+        {"launcher_gaming_res_idx", cfg.launcher_gaming_res_idx},
+        {"launcher_gaming_fps_idx", cfg.launcher_gaming_fps_idx},
+        {"launcher_gaming_br_idx", cfg.launcher_gaming_br_idx},
+        {"launcher_gaming_custom_size", cfg.launcher_gaming_custom_size},
         {"launcher_audio", cfg.launcher_audio},
-        {"launcher_screen_off", cfg.launcher_screen_off},
+        {"launcher_screen_off", cfg.launcher_dex_screen_mode == 2},
+        {"launcher_dex_screen_mode", cfg.launcher_dex_screen_mode},
+        {"launcher_gaming_screen_mode", cfg.launcher_gaming_screen_mode},
         {"launcher_custom_display", cfg.launcher_custom_display},
         {"last_wifi_addr", cfg.last_wifi_addr},
         {"language", cfg.language},

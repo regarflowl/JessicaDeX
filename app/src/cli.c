@@ -117,6 +117,7 @@ enum {
     OPT_ROOT,
     OPT_DEX,
     OPT_GUI,
+    OPT_DIM_SCREEN,
 };
 
 struct sc_option {
@@ -366,7 +367,7 @@ static const struct sc_option options[] = {
                 "display (One UI 9.0 / Android 17 + root). Implies --root, "
                 "--vd-desktop-mode, --new-display=1920x1080/160, "
                 "--keyboard=uhid, --mouse=sdk, --mouse-bind=++++, "
-                "--max-fps=60, --video-bit-rate=6M, and --turn-screen-off "
+                "--max-fps=60, --video-bit-rate=8M, and --turn-screen-off "
                 "unless overridden.",
     },
     {
@@ -880,6 +881,13 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_GUI,
         .longopt = "gui",
         .text = "Open the graphical launcher window before starting.",
+    },
+    {
+        .longopt_id = OPT_DIM_SCREEN,
+        .longopt = "dim-screen",
+        .text = "Dim the device screen brightness to minimum during the session "
+                "without turning display power off (avoids VSync/FPS throttling) "
+                "and restore it on exit.",
     },
     {
         .shortopt = 's',
@@ -3018,6 +3026,9 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_GUI:
                 opts->gui_mode = true;
                 break;
+            case OPT_DIM_SCREEN:
+                opts->dim_screen = true;
+                break;
             case OPT_VD_NAME:
                 if (!*optarg) {
                     LOGE("Virtual display name must not be empty");
@@ -3237,7 +3248,7 @@ validate_args(struct scrcpy_cli_args *args) {
             opts->max_fps = "60";
         }
         if (!opts->video_bit_rate) {
-            opts->video_bit_rate = 6000000;
+            opts->video_bit_rate = 8000000;
         }
         opts->turn_screen_off = true;
     }

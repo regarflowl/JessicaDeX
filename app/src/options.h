@@ -378,6 +378,7 @@ struct scrcpy_options {
     bool root_mode;
     bool dex_mode;
     bool gui_mode;
+    bool dim_screen;
 };
 
 extern const struct scrcpy_options scrcpy_options_default;

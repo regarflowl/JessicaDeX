@@ -80,6 +80,7 @@ struct sc_server_params {
     bool ignore_video_encoder_constraints;
     bool root_mode;
     bool dex_mode;
+    bool dim_screen;
     uint8_t list;
 };
 

@@ -48,6 +48,12 @@ bool sc_ui_needs_redraw(void);
 // Writes UTF-8 path to jessicadex.log next to the executable into buf.
 bool sc_ui_get_log_path(char *buf, size_t size);
 
+// Keeps sidebar Power button state in sync with keyboard shortcuts (Alt+O / Alt+Shift+O).
+void sc_ui_notify_display_power(bool on);
+
+// Returns true once if the user requested returning to the Startup Launcher from a session.
+bool sc_ui_consume_return_to_launcher(void);
+
 #ifdef __cplusplus
 }
 #endif

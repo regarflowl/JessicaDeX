@@ -2,6 +2,7 @@
 
 #include "keymapper_engine.h"
 #include "keymapper_c.h"
+#include "qt_key_map.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,17 @@ static SDL_Keycode normalize_key(SDL_Keycode key) {
     if (key == SDLK_RCTRL) return SDLK_LCTRL;
     if (key == SDLK_RALT) return SDLK_LALT;
     return key;
+}
+
+static SDL_Keycode resolve_event_key(const SDL_KeyboardEvent &kev) {
+    // Fallback to physical US scancode for non-Latin keyboard layouts (e.g. Cyrillic/Arabic)
+    if (kev.key >= 0x80 && kev.key < 0x40000000u) {
+        SDL_Keycode us = scancode_to_us_keycode(kev.scancode);
+        if (us != SDLK_UNKNOWN) {
+            return us;
+        }
+    }
+    return kev.key;
 }
 
 } // namespace
@@ -199,9 +211,10 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
 
     // Chat-suspend hotkey: Ctrl+<switchKey>, or bare F1 when F1 is not bound by the profile
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        SDL_Keycode rkey = resolve_event_key(event.key);
         bool ctrl_held = (event.key.mod & SDL_KMOD_CTRL) != 0;
-        bool is_ctrl_switch = ctrl_held && matches_binding(profile_.switch_key, event.key.key);
-        bool is_f1_toggle = (!ctrl_held && event.key.key == SDLK_F1 &&
+        bool is_ctrl_switch = ctrl_held && matches_binding(profile_.switch_key, rkey);
+        bool is_f1_toggle = (!ctrl_held && rkey == SDLK_F1 &&
                              !has_node_binding(SDLK_F1) &&
                              !matches_binding(profile_.switch_key, SDLK_F1));
         if (is_ctrl_switch || is_f1_toggle) {
@@ -218,7 +231,7 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
 
     switch (event.type) {
         case SDL_EVENT_KEY_DOWN: {
-            bool consumed = handle_key(event.key.key, true, event.key.repeat);
+            bool consumed = handle_key(resolve_event_key(event.key), true, event.key.repeat);
             // Block Alt+<key> scrcpy shortcuts (Alt+F/O/H/B) while Aim Lock or Free-Look is active
             if (!consumed && (mouse_locked_ || small_eyes_active_) && (event.key.mod & SDL_KMOD_ALT) != 0) {
                 return true;
@@ -226,7 +239,7 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
             return consumed;
         }
         case SDL_EVENT_KEY_UP: {
-            bool consumed = handle_key(event.key.key, false, false);
+            bool consumed = handle_key(resolve_event_key(event.key), false, false);
             if (!consumed && (mouse_locked_ || small_eyes_active_) && (event.key.mod & SDL_KMOD_ALT) != 0) {
                 return true;
             }

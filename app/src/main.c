@@ -86,42 +86,55 @@ main_scrcpy(int argc, char *argv[]) {
 #else
     launch_gui = args.opts.gui_mode;
 #endif
-    if (launch_gui) {
-        if (!sc_ui_run_launcher(&args.opts)) {
-            ret = SCRCPY_EXIT_SUCCESS;
-            goto end;
+
+    // Preserve validated CLI defaults (e.g. resolved audio_source/render_fit) across launcher loops
+    const struct scrcpy_options base_opts = args.opts;
+
+    for (;;) {
+        if (launch_gui) {
+            args.opts = base_opts;
+            if (!sc_ui_run_launcher(&args.opts)) {
+                ret = SCRCPY_EXIT_SUCCESS;
+                goto end;
+            }
+            if (sc_ui_get_log_path(log_path, sizeof(log_path))) {
+                log_file_opened = sc_log_set_file(log_path);
+            }
         }
-        if (sc_ui_get_log_path(log_path, sizeof(log_path))) {
-            log_file_opened = sc_log_set_file(log_path);
-        }
-    }
 
 #ifdef HAVE_V4L2
-    if (args.opts.v4l2_device) {
-        avdevice_register_all();
-    }
+        if (args.opts.v4l2_device) {
+            avdevice_register_all();
+        }
 #endif
 
-    if (!net_init()) {
-        ret = SCRCPY_EXIT_FAILURE;
-        goto end;
-    }
+        if (!net_init()) {
+            ret = SCRCPY_EXIT_FAILURE;
+            goto end;
+        }
 
-    if (!sc_main_thread_init()) {
-        ret = SCRCPY_EXIT_FAILURE;
-        goto net_cleanup;
-    }
+        if (!sc_main_thread_init()) {
+            ret = SCRCPY_EXIT_FAILURE;
+            net_cleanup();
+            goto end;
+        }
 
 #ifdef HAVE_USB
-    ret = args.opts.otg ? scrcpy_otg(&args.opts) : scrcpy(&args.opts);
+        ret = args.opts.otg ? scrcpy_otg(&args.opts) : scrcpy(&args.opts);
 #else
-    ret = scrcpy(&args.opts);
+        ret = scrcpy(&args.opts);
 #endif
 
-    sc_main_thread_destroy();
+        sc_main_thread_destroy();
+        net_cleanup();
 
-net_cleanup:
-    net_cleanup();
+        if (launch_gui && sc_ui_consume_return_to_launcher()) {
+            sc_log_close_file();
+            log_file_opened = false;
+            continue;
+        }
+        break;
+    }
 
 end:
     if (launch_gui && ret == SCRCPY_EXIT_FAILURE) {

@@ -462,6 +462,7 @@ scrcpy(struct scrcpy_options *options) {
             options->ignore_video_encoder_constraints,
         .root_mode = options->root_mode,
         .dex_mode = options->dex_mode,
+        .dim_screen = options->dim_screen,
         .list = options->list,
     };
 

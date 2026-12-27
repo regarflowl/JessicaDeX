@@ -485,6 +485,9 @@ execute_server(struct sc_server *server,
     if (params->dex_mode) {
         ADD_PARAM("dex_mode=true");
     }
+    if (params->dim_screen) {
+        ADD_PARAM("dim_screen=true");
+    }
 
 #undef ADD_PARAM
 

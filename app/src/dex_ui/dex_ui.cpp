@@ -48,7 +48,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-static constexpr int kSidebarWidth = 48;
+static constexpr int kSidebarWidth = 42;
 
 static inline const char *tr(int lang, const char *en, const char *id) {
     return lang == 1 ? id : en;
@@ -59,6 +59,7 @@ static std::string g_opt_serial;
 static std::string g_opt_new_display;
 static std::string g_opt_max_fps;
 static bool g_launch_gaming_mode = false;
+static bool g_return_to_launcher = false;
 
 struct FontSet {
     ImFont *body = nullptr;
@@ -79,6 +80,7 @@ struct UiState {
     bool sidebar_collapsed = false;
     bool layout_dirty = false;
     bool pending_toggle_fullscreen = false;
+    bool pending_screenshot = false;
     bool in_render = false;
     bool ui_dirty = false;
     bool was_hovering_ui = false;
@@ -458,7 +460,7 @@ static bool draw_action_button(const char *id, const char *label, ImVec2 size, b
 // Consistent 1.5px geometric vector icons
 enum class VecIcon {
     Monitor, Gamepad, Refresh, Collapse, Expand, Home, Back, Switcher,
-    VolUp, VolDown, Camera, Power, Fullscreen, Keymap, Settings, Globe, Sun, Moon, Palette
+    VolUp, VolDown, Camera, Power, Fullscreen, Keymap, Eye, Edit, Settings, Globe, Sun, Moon, Palette
 };
 
 static void draw_vec_icon(ImDrawList *dl, VecIcon icon, ImVec2 c, float s, ImU32 col) {
@@ -580,6 +582,18 @@ static void draw_vec_icon(ImDrawList *dl, VecIcon icon, ImVec2 c, float s, ImU32
                         ImVec2(c.x + kw * 1.5f + g, c.y + kw + g * 0.5f), col, 1.5f, 0, th);
             break;
         }
+        case VecIcon::Eye:
+            dl->AddEllipse(c, ImVec2(hs * 0.88f, hs * 0.50f), col, 0.0f, 20, th);
+            dl->AddCircleFilled(c, hs * 0.24f, col, 14);
+            break;
+        case VecIcon::Edit:
+            dl->AddLine(ImVec2(c.x - hs * 0.65f, c.y + hs * 0.65f),
+                        ImVec2(c.x + hs * 0.45f, c.y - hs * 0.45f), col, th + 0.3f);
+            dl->AddLine(ImVec2(c.x + hs * 0.25f, c.y - hs * 0.65f),
+                        ImVec2(c.x + hs * 0.65f, c.y - hs * 0.25f), col, th + 0.3f);
+            dl->AddLine(ImVec2(c.x - hs * 0.72f, c.y + hs * 0.72f),
+                        ImVec2(c.x - hs * 0.35f, c.y + hs * 0.72f), col, th);
+            break;
         case VecIcon::Settings:
             // Clean circular Session Info 'i' badge
             dl->AddCircle(c, hs * 0.82f, col, 24, th);
@@ -628,6 +642,8 @@ static uint32_t fluent_codepoint(VecIcon icon) {
         case VecIcon::Power:      return 0xE7E8; // PowerButton
         case VecIcon::Fullscreen: return 0xE740; // FullScreen
         case VecIcon::Keymap:     return 0xE765; // KeyboardClassic
+        case VecIcon::Eye:        return 0xE7B3; // RedEye / View
+        case VecIcon::Edit:       return 0xE70F; // Edit
         case VecIcon::Settings:   return 0xE946; // Info
         case VecIcon::Globe:      return 0xE774; // Globe
         case VecIcon::Sun:        return 0xE706; // Brightness (Sun)
@@ -785,12 +801,16 @@ struct AdbDeviceEntry {
     std::string serial;
     std::string model;
     std::string android_ver;
+    std::string manufacturer;
+    int sdk_int = 0;
     bool is_wifi = false;
     bool has_root = false;
 };
 
 struct DevicePropCache {
     std::string android_ver;
+    std::string manufacturer;
+    int sdk_int = 0;
     bool has_root = false;
 };
 
@@ -1126,19 +1146,32 @@ static std::vector<AdbDeviceEntry> probe_adb_devices(
         auto cit = prop_cache.find(serial);
         if (cit != prop_cache.end() && !recheck_root) {
             entry.android_ver = cit->second.android_ver;
+            entry.manufacturer = cit->second.manufacturer;
+            entry.sdk_int = cit->second.sdk_int;
             entry.has_root = cit->second.has_root;
         } else {
             std::string props = run_adb_argv(
-                {"-s", serial, "shell", "getprop ro.build.version.release; su -c id 2>/dev/null"},
+                {"-s", serial, "shell",
+                 "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.manufacturer; su -c id 2>/dev/null"},
                 2500, cancel);
             std::istringstream piss(props);
-            std::string rel;
+            std::string rel, sdk_str, mfg;
             if (std::getline(piss, rel)) {
                 trim_crlf(rel);
                 entry.android_ver = rel;
             }
+            if (std::getline(piss, sdk_str)) {
+                trim_crlf(sdk_str);
+                entry.sdk_int = std::atoi(sdk_str.c_str());
+            }
+            if (std::getline(piss, mfg)) {
+                trim_crlf(mfg);
+                entry.manufacturer = mfg;
+            }
             entry.has_root = (props.find("uid=0(") != std::string::npos);
-            prop_cache[serial] = DevicePropCache{entry.android_ver, entry.has_root};
+            prop_cache[serial] = DevicePropCache{
+                entry.android_ver, entry.manufacturer, entry.sdk_int, entry.has_root
+            };
         }
 
         list.push_back(entry);
@@ -1223,16 +1256,24 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     });
 
     int preset_mode = std::clamp(saved_cfg.launcher_mode, 0, 1);
-    int res_idx = std::clamp(saved_cfg.launcher_res_idx, 0, 4);
-    int fps_idx = std::clamp(saved_cfg.launcher_fps_idx, 0, 2);
-    int br_idx = std::clamp(saved_cfg.launcher_br_idx, 0, 3);
+    int res_idx = std::clamp(saved_cfg.launcher_res_idx, 0, 7);
+    int dex_fps_idx = std::clamp(saved_cfg.launcher_fps_idx, 0, 2);
+    int dex_br_idx = std::clamp(saved_cfg.launcher_br_idx, 0, 3);
+    int gaming_res_idx = std::clamp(saved_cfg.launcher_gaming_res_idx, 0, 5);
+    int gaming_fps_idx = std::clamp(saved_cfg.launcher_gaming_fps_idx, 0, 2);
+    int gaming_br_idx = std::clamp(saved_cfg.launcher_gaming_br_idx, 0, 3);
     int lang = std::clamp(saved_cfg.language, 0, 1);
     bool enable_audio = saved_cfg.launcher_audio;
-    bool turn_screen_off = saved_cfg.launcher_screen_off;
+    int dex_screen_mode = std::clamp(saved_cfg.launcher_dex_screen_mode, 0, 2);
+    int gaming_screen_mode = std::clamp(saved_cfg.launcher_gaming_screen_mode, 0, 2);
     char custom_disp_buf[64] = {};
     std::snprintf(custom_disp_buf, sizeof(custom_disp_buf), "%s",
                   saved_cfg.launcher_custom_display.empty() ? "1920x1080/160"
                                                             : saved_cfg.launcher_custom_display.c_str());
+    char gaming_custom_buf[16] = {};
+    std::snprintf(gaming_custom_buf, sizeof(gaming_custom_buf), "%s",
+                  saved_cfg.launcher_gaming_custom_size.empty() ? "1600"
+                                                                : saved_cfg.launcher_gaming_custom_size.c_str());
     char wifi_buf[64] = {};
     std::snprintf(wifi_buf, sizeof(wifi_buf), "%s", saved_cfg.last_wifi_addr.c_str());
     std::mutex wifi_mtx;
@@ -1242,8 +1283,16 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     std::thread wifi_thread;
 
     const char *dex_res_values[] = {
-        "1920x1080/160", "1920x1080/240", "2560x1440/200", "1280x720/160", nullptr,
+        "1920x1080/160",
+        "1920x1080/240",
+        "2560x1440/200",
+        "2560x1080/160",
+        "1600x900/160",
+        "1280x720/160",
+        "3840x2160/320",
+        nullptr,
     };
+    const uint16_t gaming_max_sizes[] = {0, 1920, 1600, 1280, 960, 0};
     const char *fps_labels[] = {"60", "90", "120"};
     const char *br_labels[] = {"8M", "16M", "32M", "50M"};
     const uint32_t br_values[] = {8000000, 16000000, 32000000, 50000000};
@@ -1252,6 +1301,8 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     bool launched = false;
     bool open_nonroot_modal = false;
     bool open_nodev_modal = false;
+    int active_frames = 20;
+    bool any_popup_open = false;
 
     auto try_launch = [&]() {
         if (devices.empty() || selected_dev < 0 || selected_dev >= static_cast<int>(devices.size())) {
@@ -1289,18 +1340,26 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
         }
 
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            ImGui_ImplSDL3_ProcessEvent(&ev);
-            if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-                running = false;
-            }
-            if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_RETURN && !ImGui::GetIO().WantTextInput) {
-                try_launch();
-            }
-            if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) {
-                launched = false;
-                running = false;
-            }
+        int wait_ms = (active_frames > 0 || wifi_connecting.load()) ? 16 : 100;
+        if (SDL_WaitEventTimeout(&ev, wait_ms)) {
+            do {
+                active_frames = 20;
+                ImGui_ImplSDL3_ProcessEvent(&ev);
+                if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                    running = false;
+                }
+                if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_RETURN &&
+                    !ImGui::GetIO().WantTextInput && !any_popup_open) {
+                    try_launch();
+                }
+                if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE && !any_popup_open) {
+                    launched = false;
+                    running = false;
+                }
+            } while (SDL_PollEvent(&ev));
+        }
+        if (active_frames > 0) {
+            --active_frames;
         }
 
         ImGui_ImplSDLRenderer3_NewFrame();
@@ -1339,8 +1398,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 ImGui::SetCursorScreenPos(p0);
                 if (ImGui::InvisibleButton(id, sz)) {
                     preset_mode = mode_val;
-                    if (mode_val == 0) { res_idx = std::clamp(res_idx, 0, 4); fps_idx = 0; br_idx = 0; }
-                    else { fps_idx = 0; br_idx = 1; }
+                    active_frames = 20;
                 }
                 bool sel = (preset_mode == mode_val);
                 bool hov = ImGui::IsItemHovered();
@@ -1371,7 +1429,8 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             draw_rail_item(1, "##RailGame", VecIcon::Gamepad, "Gaming", 108.0f);
 
             // --- Left Rail: Wireless ADB (TCP/IP) ---
-            float wifi_y = H - 150.0f;
+            float multi_dev_extra = (devices.size() > 1) ? 30.0f : 0.0f;
+            float wifi_y = H - 150.0f - multi_dev_extra;
             ImGui::SetCursorScreenPos(ImVec2(14.0f, wifi_y));
             ImGui::PushFont(fonts.small);
             ImGui::TextColored(g_theme.muted_vec, "Wireless ADB");
@@ -1455,8 +1514,8 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             }
 
             // --- Left Rail Bottom: Real-time Device Status card ---
-            float dev_y = H - 68.0f;
-            dl->AddRectFilled(ImVec2(12.0f, dev_y - 10.0f), ImVec2(rail_w - 12.0f, H - 14.0f),
+            float dev_y = H - 68.0f - multi_dev_extra;
+            dl->AddRectFilled(ImVec2(12.0f, dev_y - 10.0f), ImVec2(rail_w - 12.0f, H - 12.0f),
                               g_theme.dev_card_bg, 8.0f);
 
             bool connected = (selected_dev >= 0 && selected_dev < static_cast<int>(devices.size()));
@@ -1472,28 +1531,11 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 const char *conn_tag = devices[selected_dev].is_wifi ? "Wi-Fi" : "USB";
                 ImGui::PushFont(fonts.small);
                 ImVec2 tsz = ImGui::CalcTextSize(conn_tag);
-                float tag_right = rail_w - 40.0f;
-                float bx = tag_right - tsz.x - 8.0f;
-                dl->AddRectFilled(ImVec2(bx, dev_y), ImVec2(tag_right, dev_y + tsz.y + 4.0f),
+                float bx = rail_w - 20.0f - tsz.x - 8.0f;
+                dl->AddRectFilled(ImVec2(bx, dev_y), ImVec2(rail_w - 20.0f, dev_y + tsz.y + 4.0f),
                                   g_theme.ctrl_bg, 4.0f);
                 dl->AddText(ImVec2(bx + 4.0f, dev_y + 2.0f), g_theme.text_sec, conn_tag);
                 ImGui::PopFont();
-            }
-
-            // Refresh device & root status button
-            ImVec2 ref_pos(rail_w - 36.0f, dev_y - 2.0f);
-            ImGui::SetCursorScreenPos(ref_pos);
-            if (ImGui::InvisibleButton("##RefreshDevBtn", ImVec2(20.0f, 20.0f))) {
-                force_recheck_root.store(true);
-                force_probe.store(true);
-                dev_cv.notify_all();
-            }
-            bool ref_hov = ImGui::IsItemHovered();
-            draw_icon(dl, fonts.icons, VecIcon::Refresh,
-                      ImVec2(ref_pos.x + 10.0f, ref_pos.y + 10.0f), 11.5f,
-                      ref_hov ? g_theme.accent_hov : g_theme.icon_muted);
-            if (ref_hov) {
-                ImGui::SetTooltip("%s", tr(lang, "Refresh device & root status", "Muat ulang perangkat & status root"));
             }
 
             ImGui::PushFont(fonts.small);
@@ -1600,7 +1642,8 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             ImGui::PopStyleVar();
 
             // Subtle tonal card container behind settings rows
-            int visible_rows = (preset_mode == 0 && res_idx == 4) ? 6 : 5;
+            bool show_custom_row = (preset_mode == 0 && res_idx == 7) || (preset_mode == 1 && gaming_res_idx == 5);
+            int visible_rows = show_custom_row ? 6 : 5;
             float row_y = 66.0f;
             const float row_h = 42.0f;
             float card_h = visible_rows * row_h + 22.0f;
@@ -1624,14 +1667,22 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             };
 
             const char *dex_res_labels[] = {
-                "1920 x 1080  (160 DPI)",
-                "1920 x 1080  (240 DPI)",
-                "2560 x 1440  (200 DPI)",
-                "1280 x 720   (160 DPI)",
+                "1920 x 1080  (FHD, 160 DPI)",
+                "1920 x 1080  (FHD Large, 240 DPI)",
+                "2560 x 1440  (QHD 2K, 200 DPI)",
+                "2560 x 1080  (Ultrawide, 160 DPI)",
+                "1600 x 900   (HD+, 160 DPI)",
+                "1280 x 720   (HD, 160 DPI)",
+                "3840 x 2160  (4K UHD, 320 DPI)",
                 tr(lang, "Custom...", "Kustom..."),
             };
             const char *gaming_res_labels[] = {
-                tr(lang, "Main screen mirror", "Mirror layar utama"),
+                tr(lang, "Native (Full resolution)", "Native (Resolusi penuh)"),
+                tr(lang, "1920 px (FHD)", "1920 px (FHD)"),
+                tr(lang, "1600 px (HD+)", "1600 px (HD+)"),
+                tr(lang, "1280 px (HD, Low latency)", "1280 px (HD, Latensi rendah)"),
+                tr(lang, "960 px  (Ultra fast)", "960 px  (Sangat cepat)"),
+                tr(lang, "Custom...", "Kustom..."),
             };
 
             // Row 1: Display
@@ -1641,29 +1692,37 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             if (preset_mode == 0) {
                 ImGui::Combo("##ResCombo", &res_idx, dex_res_labels, IM_ARRAYSIZE(dex_res_labels));
             } else {
-                int gaming_idx = 0;
-                ImGui::Combo("##GamingResCombo", &gaming_idx, gaming_res_labels, IM_ARRAYSIZE(gaming_res_labels));
+                ImGui::Combo("##GamingResCombo", &gaming_res_idx, gaming_res_labels, IM_ARRAYSIZE(gaming_res_labels));
             }
             row_y += row_h;
 
-            if (preset_mode == 0 && res_idx == 4) {
+            if (preset_mode == 0 && res_idx == 7) {
                 row_label(tr(lang, "Custom", "Kustom"), row_y);
                 ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
                 ImGui::SetNextItemWidth(ctl_w);
                 ImGui::InputTextWithHint("##CustomDisp", "1920x1080/160", custom_disp_buf, sizeof(custom_disp_buf));
                 row_y += row_h;
+            } else if (preset_mode == 1 && gaming_res_idx == 5) {
+                row_label(tr(lang, "Max size", "Ukuran maks"), row_y);
+                ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+                ImGui::SetNextItemWidth(ctl_w);
+                ImGui::InputTextWithHint("##GamingCustomSize", "e.g. 1440 (px)", gaming_custom_buf, sizeof(gaming_custom_buf),
+                                         ImGuiInputTextFlags_CharsDecimal);
+                row_y += row_h;
             }
 
             // Row 2: FPS
+            int &cur_fps_idx = (preset_mode == 0) ? dex_fps_idx : gaming_fps_idx;
+            int &cur_br_idx = (preset_mode == 0) ? dex_br_idx : gaming_br_idx;
             row_label("FPS", row_y);
             ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
-            draw_segmented("##FpsSeg", fps_labels, 3, &fps_idx, ctl_w, 28.0f);
+            draw_segmented("##FpsSeg", fps_labels, 3, &cur_fps_idx, ctl_w, 28.0f);
             row_y += row_h;
 
             // Row 3: Bitrate
             row_label("Bitrate", row_y);
             ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
-            draw_segmented("##BrSeg", br_labels, 4, &br_idx, ctl_w, 28.0f);
+            draw_segmented("##BrSeg", br_labels, 4, &cur_br_idx, ctl_w, 28.0f);
             row_y += row_h + 6.0f;
 
             // Row 4: Audio
@@ -1672,11 +1731,48 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
             draw_native_switch("##AudioSw", &enable_audio, anims);
             row_y += row_h;
 
-            // Row 5: Phone screen off
-            row_label(tr(lang, "Screen off", "Layar mati"), row_y);
-            ImGui::SetCursorScreenPos(ImVec2(px + pw - 36.0f, row_y + 11.0f));
-            draw_native_switch("##ScreenSw", &turn_screen_off, anims);
+            // Row 5: Phone screen (On / Dim / Off)
+            int &cur_screen_mode = (preset_mode == 0) ? dex_screen_mode : gaming_screen_mode;
+            const char *screen_mode_labels[] = {
+                tr(lang, "On", "Nyala"),
+                tr(lang, "Dim", "Redup"),
+                tr(lang, "Off", "Mati"),
+            };
+            row_label(tr(lang, "Phone screen", "Layar HP"), row_y);
+            ImGui::SetCursorScreenPos(ImVec2(ctl_x, row_y + 7.0f));
+            draw_segmented("##ScreenSeg", screen_mode_labels, 3, &cur_screen_mode, ctl_w, 28.0f);
             row_y += row_h;
+
+            // Contextual non-blocking hint (DeX prerequisite or Gaming Screen-off throttle warning)
+            if (preset_mode == 1 && gaming_screen_mode == 2) {
+                ImGui::SetCursorScreenPos(ImVec2(px - 10.0f, H - 56.0f));
+                ImGui::PushFont(fonts.small);
+                ImGui::PushTextWrapPos(W - 220.0f);
+                ImGui::TextColored(ImVec4(0.92f, 0.65f, 0.22f, 1.0f), "%s",
+                                   tr(lang,
+                                      "Note: Screen Off may throttle FPS; use Dim for full speed.",
+                                      "Info: Layar Mati bisa turunkan FPS; pakai Redup agar tetap lancar."));
+                ImGui::PopTextWrapPos();
+                ImGui::PopFont();
+            } else if (preset_mode == 0 && connected) {
+                const auto &d = devices[selected_dev];
+                std::string mfg_lower = d.manufacturer;
+                for (char &ch : mfg_lower) {
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                }
+                bool is_samsung = (mfg_lower.find("samsung") != std::string::npos);
+                if (!mfg_lower.empty() && (!is_samsung || (d.sdk_int > 0 && d.sdk_int != 37))) {
+                    ImGui::SetCursorScreenPos(ImVec2(px - 10.0f, H - 56.0f));
+                    ImGui::PushFont(fonts.small);
+                    ImGui::PushTextWrapPos(W - 220.0f);
+                    ImGui::TextColored(ImVec4(0.92f, 0.65f, 0.22f, 1.0f), "%s",
+                                       tr(lang,
+                                          "Note: DeX tested on Samsung One UI 9.0 (API 37).",
+                                          "Info: DeX teruji di Samsung One UI 9.0 (API 37)."));
+                    ImGui::PopTextWrapPos();
+                    ImGui::PopFont();
+                }
+            }
 
             // Footer action bar (clean right-aligned Cancel + Primary Start, no divider line)
             const float btn_h = 32.0f;
@@ -1770,6 +1866,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
                 ImGui::EndPopup();
             }
             ImGui::PopStyleVar(2);
+            any_popup_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         }
         ImGui::End();
         ImGui::PopStyleVar(3);
@@ -1782,7 +1879,6 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
         SDL_RenderClear(ren);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ren);
         SDL_RenderPresent(ren);
-        SDL_Delay(16);
     }
 
     stop_probe.store(true);
@@ -1808,10 +1904,16 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     // Persist launcher preferences
     saved_cfg.launcher_mode = preset_mode;
     saved_cfg.launcher_res_idx = res_idx;
-    saved_cfg.launcher_fps_idx = fps_idx;
-    saved_cfg.launcher_br_idx = br_idx;
+    saved_cfg.launcher_fps_idx = dex_fps_idx;
+    saved_cfg.launcher_br_idx = dex_br_idx;
+    saved_cfg.launcher_gaming_res_idx = gaming_res_idx;
+    saved_cfg.launcher_gaming_fps_idx = gaming_fps_idx;
+    saved_cfg.launcher_gaming_br_idx = gaming_br_idx;
+    saved_cfg.launcher_gaming_custom_size = gaming_custom_buf;
     saved_cfg.launcher_audio = enable_audio;
-    saved_cfg.launcher_screen_off = turn_screen_off;
+    saved_cfg.launcher_dex_screen_mode = dex_screen_mode;
+    saved_cfg.launcher_gaming_screen_mode = gaming_screen_mode;
+    saved_cfg.launcher_screen_off = (dex_screen_mode == 2);
     saved_cfg.launcher_custom_display = custom_disp_buf;
     saved_cfg.last_wifi_addr = wifi_buf;
     saved_cfg.language = lang;
@@ -1830,23 +1932,34 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     g_launch_gaming_mode = (preset_mode == 1);
 
     if (preset_mode == 0) {
-        if (res_idx == 4) {
+        if (res_idx == 7) {
             std::string custom = custom_disp_buf;
             g_opt_new_display = custom.empty() ? "1920x1080/160" : custom;
         } else {
-            g_opt_new_display = dex_res_values[std::clamp(res_idx, 0, 3)];
+            g_opt_new_display = dex_res_values[std::clamp(res_idx, 0, 6)];
         }
         opts->new_display = g_opt_new_display.c_str();
+        opts->max_size = 0;
     } else {
         opts->new_display = nullptr;
+        if (gaming_res_idx == 5) {
+            int val = std::atoi(gaming_custom_buf);
+            opts->max_size = (val > 0) ? static_cast<uint16_t>(std::clamp(val, 320, 4096)) : 0;
+        } else {
+            opts->max_size = gaming_max_sizes[std::clamp(gaming_res_idx, 0, 4)];
+        }
     }
-    g_opt_max_fps = fps_labels[fps_idx];
+    int active_fps_idx = (preset_mode == 0) ? dex_fps_idx : gaming_fps_idx;
+    int active_br_idx = (preset_mode == 0) ? dex_br_idx : gaming_br_idx;
+    g_opt_max_fps = fps_labels[active_fps_idx];
     opts->max_fps = g_opt_max_fps.c_str();
-    opts->video_bit_rate = br_values[br_idx];
+    opts->video_bit_rate = br_values[active_br_idx];
     opts->audio = enable_audio;
     opts->audio_playback = enable_audio;
     opts->audio_buffer = SC_TICK_FROM_MS(30);
-    opts->turn_screen_off = turn_screen_off;
+    int active_screen_mode = (preset_mode == 0) ? dex_screen_mode : gaming_screen_mode;
+    opts->turn_screen_off = (active_screen_mode == 2);
+    opts->dim_screen = (active_screen_mode == 1);
     opts->keyboard_input_mode = (preset_mode == 0)
         ? SC_KEYBOARD_INPUT_MODE_UHID
         : SC_KEYBOARD_INPUT_MODE_SDK;
@@ -1899,6 +2012,11 @@ bool sc_ui_init(SDL_Window *window, SDL_Renderer *renderer,
     refresh_profiles();
     if (g_launch_gaming_mode) {
         dex_km::KeymapperEngine::instance().set_enabled(true);
+        int L = g_ui.cfg.language;
+        g_ui.toast_msg = tr(L,
+            "Gaming Mode: ~ Aim Lock  |  F1 Chat  |  F11 Fullscreen  |  Ctrl+Shift+H HUD",
+            "Mode Gaming: ~ Aim Lock  |  F1 Chat  |  F11 Layar Penuh  |  Ctrl+Shift+H HUD");
+        g_ui.toast_until_ms = SDL_GetTicks() + 4200;
     }
 
     g_ui.initialized = true;
@@ -1913,12 +2031,39 @@ static bool is_point_in_sidebar(float mx, float my) {
     if (!g_ui.sidebar_collapsed) {
         return mx >= static_cast<float>(ww - kSidebarWidth);
     }
-    float ty = static_cast<float>(wh) * 0.5f - 24.0f;
-    return mx >= static_cast<float>(ww - 22) && my >= ty && my <= ty + 48.0f;
+    float ty = static_cast<float>(wh) * 0.5f - 22.0f;
+    return mx >= static_cast<float>(ww - 16) && my >= ty && my <= ty + 44.0f;
 }
 
 bool sc_ui_process_event(const SDL_Event *event) {
     if (!g_ui.initialized || !event) return false;
+
+    // MSI App Player-style global gaming shortcuts (active even during Aim Lock)
+    if (!g_ui.dex_mode && !g_ui.editor.is_open() &&
+        event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
+        bool ctrl = (event->key.mod & SDL_KMOD_CTRL) != 0;
+        bool shift = (event->key.mod & SDL_KMOD_SHIFT) != 0;
+        if (event->key.key == SDLK_F11 && !ctrl && !shift) {
+            g_ui.pending_toggle_fullscreen = true;
+            g_ui.layout_dirty = true;
+            g_ui.ui_dirty = true;
+            return true;
+        }
+        if (ctrl && shift && event->key.key == SDLK_H) {
+            g_ui.cfg.show_overlay = !g_ui.cfg.show_overlay;
+            dex_km::save_ui_config(g_ui.cfg);
+            show_toast(g_ui.cfg.show_overlay
+                ? tr(g_ui.cfg.language, "On-screen controls: ON", "HUD Kontrol: AKTIF")
+                : tr(g_ui.cfg.language, "On-screen controls: OFF", "HUD Kontrol: MATI"));
+            g_ui.ui_dirty = true;
+            return true;
+        }
+        if (ctrl && shift && event->key.key == SDLK_S) {
+            g_ui.pending_screenshot = true;
+            g_ui.ui_dirty = true;
+            return true;
+        }
+    }
 
     // During FPS Aim Lock (relative mouse mode), 100% of input belongs to KeymapperEngine
     // so hidden cursor positions over the sidebar/popovers never hijack clicks or camera motion.
@@ -1998,6 +2143,12 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
     bool is_fullscreen = (SDL_GetWindowFlags(g_ui.window) & SDL_WINDOW_FULLSCREEN) != 0;
     auto &km = dex_km::KeymapperEngine::instance();
 
+    if (g_ui.pending_screenshot) {
+        g_ui.pending_screenshot = false;
+        SDL_FRect px_rect = video_rect ? *video_rect : SDL_FRect{0, 0, 0, 0};
+        take_screenshot(px_rect);
+    }
+
     // 1. Keymap HUD Overlay + Center Crosshair (Gaming Mode)
     if (km.enabled() && g_ui.cfg.show_overlay && !g_ui.editor.is_open()) {
         dex_km::render_keymap_overlay(km.profile(), vrect, g_ui.cfg.overlay_opacity,
@@ -2017,122 +2168,150 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
                                g_ui.cfg.active_profile = saved.name;
                                dex_km::save_ui_config(g_ui.cfg);
                                refresh_profiles();
-                               show_toast("Saved profile " + saved.name);
+                               show_toast(std::string(tr(g_ui.cfg.language, "Saved profile ", "Profil tersimpan ")) + saved.name);
+                           },
+                           [&](const std::string &deleted_name) {
+                               if (g_ui.cfg.active_profile == deleted_name) {
+                                   g_ui.cfg.active_profile.clear();
+                               }
+                               refresh_profiles();
+                               dex_km::save_ui_config(g_ui.cfg);
+                               show_toast(std::string(tr(g_ui.cfg.language, "Deleted profile ", "Profil dihapus ")) + deleted_name);
                            });
     }
 
-    // 3. Collapsible Right Sidebar (Gaming Mode only)
+    // 3. MSI App Player-style Collapsible Right Sidebar (Gaming Mode only)
     if (!g_ui.show_sidebar) {
         // Native Samsung DeX Mode: unobstructed desktop
     } else if (g_ui.sidebar_collapsed) {
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 22.0f, io.DisplaySize.y * 0.5f - 24.0f));
-        ImGui::SetNextWindowSize(ImVec2(22.0f, 48.0f));
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16.0f, io.DisplaySize.y * 0.5f - 22.0f));
+        ImGui::SetNextWindowSize(ImVec2(16.0f, 44.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
         ImVec4 tab_bg = ImGui::ColorConvertU32ToFloat4(g_theme.rail_bg);
-        tab_bg.w = 0.94f;
+        tab_bg.w = 0.88f;
         ImGui::PushStyleColor(ImGuiCol_WindowBg, tab_bg);
         ImGuiWindowFlags f = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings;
         if (ImGui::Begin("##SidebarTab", nullptr, f)) {
             ImVec2 p = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##ExpandSb", ImVec2(22, 48))) {
+            if (ImGui::InvisibleButton("##ExpandSb", ImVec2(16, 44))) {
                 g_ui.sidebar_collapsed = false;
                 g_ui.layout_dirty = true;
             }
             bool hov = ImGui::IsItemHovered();
-            draw_icon(ImGui::GetWindowDrawList(), g_ui.fonts.icons, VecIcon::Expand,
-                      ImVec2(p.x + 11, p.y + 24), 13.0f,
+            ImDrawList *tdl = ImGui::GetWindowDrawList();
+            tdl->AddRectFilled(ImVec2(p.x + 13.5f, p.y + 8.0f), ImVec2(p.x + 16.0f, p.y + 36.0f),
+                               hov ? g_theme.accent_hov : g_theme.accent, 2.0f);
+            draw_icon(tdl, g_ui.fonts.icons, VecIcon::Expand,
+                      ImVec2(p.x + 7.0f, p.y + 22.0f), 11.5f,
                       hov ? g_theme.accent_hov : g_theme.icon_muted);
-            if (hov) ImGui::SetTooltip("Expand Sidebar");
+            if (hov) ImGui::SetTooltip("%s", tr(g_ui.cfg.language, "Show Sidebar", "Tampilkan Sidebar"));
         }
         ImGui::End();
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar(2);
     } else {
         float sb_x = io.DisplaySize.x - kSidebarWidth;
+        float sb_h = io.DisplaySize.y;
         ImGui::SetNextWindowPos(ImVec2(sb_x, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(static_cast<float>(kSidebarWidth), io.DisplaySize.y));
+        ImGui::SetNextWindowSize(ImVec2(static_cast<float>(kSidebarWidth), sb_h));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 8.0f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(g_theme.rail_bg));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
+        ImU32 msi_bg = g_theme.light ? g_theme.rail_bg : IM_COL32(16, 17, 22, 255);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(msi_bg));
         ImGuiWindowFlags f = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoSavedSettings;
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar;
 
         if (ImGui::Begin("##RightSidebar", nullptr, f)) {
             ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddLine(ImVec2(sb_x, 0.0f), ImVec2(sb_x, io.DisplaySize.y), g_theme.card_rim, 1.0f);
+            // Subtle left border + MSI gaming accent top stripe
+            dl->AddLine(ImVec2(sb_x, 0.0f), ImVec2(sb_x, sb_h), g_theme.card_rim, 1.0f);
+            dl->AddRectFilled(ImVec2(sb_x + 1.0f, 0.0f), ImVec2(sb_x + kSidebarWidth, 2.5f), g_theme.accent);
+
+            auto sb_divider = [&]() {
+                ImVec2 cp = ImGui::GetCursorScreenPos();
+                dl->AddLine(ImVec2(sb_x + 9.0f, cp.y + 3.0f),
+                            ImVec2(sb_x + kSidebarWidth - 9.0f, cp.y + 3.0f),
+                            g_theme.card_rim, 1.0f);
+                ImGui::Dummy(ImVec2(0.0f, 7.0f));
+            };
 
             auto sb_icon_btn = [&](const char *id, VecIcon icon, const char *tip, bool active = false) -> bool {
                 ImVec2 p = ImGui::GetCursorScreenPos();
-                const float sz = 34.0f;
-                bool clicked = ImGui::InvisibleButton(id, ImVec2(sz, sz));
+                const float bw = static_cast<float>(kSidebarWidth) - 8.0f;
+                const float bh = 30.0f;
+                bool clicked = ImGui::InvisibleButton(id, ImVec2(bw, bh));
                 bool hov = ImGui::IsItemHovered();
                 bool held = ImGui::IsItemActive();
                 float ht = animate_id(g_ui.anim_state, ImGui::GetItemID(), hov ? 1.0f : 0.0f);
-                const float r = 8.0f;
-                float press_y = held ? 1.0f : 0.0f;
 
-                ImVec2 f0(p.x, p.y + press_y);
-                ImVec2 f1(p.x + sz, p.y + sz - 1.0f + press_y);
+                ImVec2 f0(p.x, p.y);
+                ImVec2 f1(p.x + bw, p.y + bh);
 
-                // Soft offset contact shadow calibrated for Dark vs Light theme
-                if (!held) {
-                    int s1 = g_theme.light ? (active ? 36 : 22) : (active ? 68 : 48);
-                    int s2 = g_theme.light ? 10 : 22;
-                    dl->AddRectFilled(ImVec2(f0.x + 0.5f, f0.y + 2.0f), ImVec2(f1.x - 0.5f, f1.y + 2.5f),
-                                      IM_COL32(0, 0, 0, s1), r);
-                    dl->AddRectFilled(ImVec2(f0.x + 1.0f, f0.y + 3.0f), ImVec2(f1.x - 1.0f, f1.y + 3.5f),
-                                      IM_COL32(0, 0, 0, s2), r);
+                if (active) {
+                    ImVec4 ac4 = ImGui::ColorConvertU32ToFloat4(g_theme.accent);
+                    ac4.w = held ? 0.34f : (0.18f + 0.10f * ht);
+                    dl->AddRectFilled(f0, f1, ImGui::ColorConvertFloat4ToU32(ac4), 5.0f);
+                    // Iconic MSI App Player / BlueStacks side active indicator bar
+                    dl->AddRectFilled(ImVec2(sb_x + kSidebarWidth - 2.5f, f0.y + 5.0f),
+                                      ImVec2(sb_x + kSidebarWidth, f1.y - 5.0f),
+                                      g_theme.accent_hov, 1.5f);
+                } else if (ht > 0.02f || held) {
+                    ImU32 hbg = held ? g_theme.ctrl_hov : lerp_col(msi_bg, g_theme.ctrl_bg, ht);
+                    dl->AddRectFilled(f0, f1, hbg, 5.0f);
                 }
 
-                // Subtle top-lit surface fill + crisp 1px rim
-                ImU32 bg_col = active
-                    ? lerp_col(g_theme.accent, g_theme.accent_hov, ht)
-                    : lerp_col(g_theme.light ? g_theme.card_bg : g_theme.ctrl_bg, g_theme.ctrl_hov, ht);
-                dl->AddRectFilled(f0, f1, bg_col, r);
-
-                // Subtle bottom-half depth shade
-                dl->AddRectFilled(ImVec2(f0.x + 1.0f, f0.y + (f1.y - f0.y) * 0.52f),
-                                  ImVec2(f1.x - 1.0f, f1.y - 1.0f),
-                                  IM_COL32(0, 0, 0, active ? 24 : (g_theme.light ? 8 : 18)),
-                                  r - 1.0f, ImDrawFlags_RoundCornersBottom);
-
-                // Crisp 1px top specular hairline + subtle rim
-                ImU32 rim_col = active
-                    ? IM_COL32(255, 255, 255, 70)
-                    : g_theme.card_rim;
-                dl->AddRect(f0, f1, rim_col, r, 0, 1.0f);
-                dl->AddLine(ImVec2(f0.x + r, f0.y + 1.0f), ImVec2(f1.x - r, f0.y + 1.0f),
-                            active ? IM_COL32(255, 255, 255, 85) : g_theme.top_hi, 1.0f);
-
-                // Native Windows Fluent/MDL2 icon with theme-appropriate contrast
-                ImVec2 ic(p.x + sz * 0.5f, (f0.y + f1.y) * 0.5f);
-                if (active || !g_theme.light) {
-                    draw_icon(dl, g_ui.fonts.icons, icon, ImVec2(ic.x, ic.y + 1.0f), 15.5f, IM_COL32(0, 0, 0, 95));
-                }
-                ImU32 icol = active ? IM_COL32(255, 255, 255, 255)
+                ImVec2 ic(p.x + bw * 0.5f, p.y + bh * 0.5f);
+                ImU32 icol = active ? g_theme.accent_hov
                                     : lerp_col(g_theme.icon_muted, g_theme.text_pri, ht);
-                draw_icon(dl, g_ui.fonts.icons, icon, ic, 15.5f, icol);
+                draw_icon(dl, g_ui.fonts.icons, icon, ic, 14.5f, icol);
 
                 if (hov) ImGui::SetTooltip("%s", tip);
                 return clicked;
             };
 
             int L = g_ui.cfg.language;
-            if (sb_icon_btn("##SbCol", VecIcon::Collapse, tr(L, "Collapse Sidebar", "Sembunyikan Sidebar"))) {
-                g_ui.sidebar_collapsed = true;
+
+            // Group 1: Display & Volume (Top, matching MSI App Player)
+            if (sb_icon_btn("##SbFs", VecIcon::Fullscreen,
+                            tr(L, "Toggle Fullscreen (F11)", "Layar Penuh (F11)"), is_fullscreen)) {
+                g_ui.pending_toggle_fullscreen = true;
                 g_ui.layout_dirty = true;
             }
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
+            if (sb_icon_btn("##SbVu", VecIcon::VolUp, tr(L, "Volume Up", "Volume Naik"))) {
+                send_keycode(AKEYCODE_VOLUME_UP);
+            }
+            if (sb_icon_btn("##SbVd", VecIcon::VolDown, tr(L, "Volume Down", "Volume Turun"))) {
+                send_keycode(AKEYCODE_VOLUME_DOWN);
+            }
+            sb_divider();
 
-            if (sb_icon_btn("##SbHome", VecIcon::Home, "Home")) send_keycode(AKEYCODE_HOME);
-            if (sb_icon_btn("##SbBack", VecIcon::Back, tr(L, "Back", "Kembali"))) send_keycode(AKEYCODE_BACK);
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
-
-            if (sb_icon_btn("##SbVu", VecIcon::VolUp, tr(L, "Volume Up", "Volume Naik"))) send_keycode(AKEYCODE_VOLUME_UP);
-            if (sb_icon_btn("##SbVd", VecIcon::VolDown, tr(L, "Volume Down", "Volume Turun"))) send_keycode(AKEYCODE_VOLUME_DOWN);
-            if (sb_icon_btn("##SbSc", VecIcon::Camera, tr(L, "Screenshot", "Tangkapan Layar"))) {
+            // Group 2: Game Controls, HUD Toggle, Editor, Screenshot, Screen Power, Hide
+            if (sb_icon_btn("##SbKm", VecIcon::Keymap,
+                            tr(L, "Game Controls (F1 Pause)", "Kontrol Game (F1 Jeda)"),
+                            km.enabled() || g_ui.show_km_popover)) {
+                g_ui.show_km_popover = !g_ui.show_km_popover;
+            }
+            if (sb_icon_btn("##SbHud", VecIcon::Eye,
+                            tr(L, "On-Screen Controls (Ctrl+Shift+H)", "HUD Kontrol (Ctrl+Shift+H)"),
+                            km.enabled() && g_ui.cfg.show_overlay)) {
+                g_ui.cfg.show_overlay = !g_ui.cfg.show_overlay;
+                dex_km::save_ui_config(g_ui.cfg);
+            }
+            if (sb_icon_btn("##SbEd", VecIcon::Edit,
+                            tr(L, "Controls Editor", "Editor Kontrol"), g_ui.editor.is_open())) {
+                g_ui.show_km_popover = false;
+                if (g_ui.editor.is_open()) {
+                    g_ui.editor.close();
+                } else {
+                    g_ui.editor.open(km.profile());
+                }
+            }
+            if (sb_icon_btn("##SbSc", VecIcon::Camera,
+                            tr(L, "Screenshot (Ctrl+Shift+S)", "Tangkapan Layar (Ctrl+Shift+S)"))) {
                 SDL_FRect px_rect = video_rect ? *video_rect : SDL_FRect{0, 0, 0, 0};
                 take_screenshot(px_rect);
             }
@@ -2142,14 +2321,49 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
                             !g_ui.screen_power_on)) {
                 send_display_power(!g_ui.screen_power_on);
             }
-            if (sb_icon_btn("##SbFs", VecIcon::Fullscreen, tr(L, "Fullscreen", "Layar Penuh"), is_fullscreen)) {
-                g_ui.pending_toggle_fullscreen = true;
+            if (sb_icon_btn("##SbCol", VecIcon::Collapse,
+                            tr(L, "Hide Sidebar", "Sembunyikan Sidebar"))) {
+                g_ui.sidebar_collapsed = true;
                 g_ui.layout_dirty = true;
             }
-            ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
-            if (sb_icon_btn("##SbKm", VecIcon::Keymap, "Keymapper", km.enabled() || g_ui.show_km_popover)) {
-                g_ui.show_km_popover = !g_ui.show_km_popover;
+            // Group 3: Pinned Bottom (Live FPS badge + Back / Home / Recent Apps / Settings)
+            const float bottom_block_h = (fps > 0.0f ? 22.0f : 0.0f) + 7.0f + 4.0f * 33.0f + 4.0f;
+            float cur_y = ImGui::GetCursorPosY();
+            float target_y = sb_h - bottom_block_h;
+            if (target_y > cur_y + 4.0f) {
+                ImGui::SetCursorPosY(target_y);
+            } else {
+                sb_divider();
+            }
+
+            if (fps > 0.0f) {
+                char fps_txt[16];
+                std::snprintf(fps_txt, sizeof(fps_txt), "%.0f", fps);
+                ImGui::PushFont(g_ui.fonts.small);
+                ImVec2 fsz = ImGui::CalcTextSize(fps_txt);
+                ImVec2 fp = ImGui::GetCursorScreenPos();
+                float pill_w = static_cast<float>(kSidebarWidth) - 10.0f;
+                ImVec2 p0(sb_x + 5.0f, fp.y);
+                ImVec2 p1(sb_x + 5.0f + pill_w, fp.y + 18.0f);
+                dl->AddRectFilled(p0, p1, g_theme.ctrl_bg, 4.0f);
+                ImU32 fcol = (fps >= 55.0f) ? IM_COL32(34, 197, 94, 255)
+                                            : (fps >= 30.0f ? IM_COL32(251, 191, 36, 255)
+                                                            : IM_COL32(239, 68, 68, 255));
+                dl->AddText(ImVec2(p0.x + (pill_w - fsz.x) * 0.5f, p0.y + (18.0f - fsz.y) * 0.5f), fcol, fps_txt);
+                ImGui::PopFont();
+                ImGui::Dummy(ImVec2(0.0f, 20.0f));
+            }
+            sb_divider();
+
+            if (sb_icon_btn("##SbBack", VecIcon::Back, tr(L, "Back", "Kembali"))) {
+                send_keycode(AKEYCODE_BACK);
+            }
+            if (sb_icon_btn("##SbHome", VecIcon::Home, "Home")) {
+                send_keycode(AKEYCODE_HOME);
+            }
+            if (sb_icon_btn("##SbRec", VecIcon::Switcher, tr(L, "Recent Apps", "Aplikasi Terbaru"))) {
+                send_keycode(AKEYCODE_APP_SWITCH);
             }
             if (sb_icon_btn("##SbSt", VecIcon::Settings, tr(L, "Session Info", "Info Sesi"), g_ui.show_settings_modal)) {
                 g_ui.show_settings_modal = !g_ui.show_settings_modal;
@@ -2157,7 +2371,7 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
         }
         ImGui::End();
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar(3);
+        ImGui::PopStyleVar(4);
     }
 
     // 4. Keymapper Popover
@@ -2207,7 +2421,7 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             }
 
             ImGui::Spacing();
-            ImGui::Text("%s", tr(L, "Show HUD overlay", "Tampilkan HUD"));
+            ImGui::Text("%s", tr(L, "On-screen controls", "Tampilkan HUD"));
             ImGui::SameLine(200.0f);
             if (draw_native_switch("##KmOverlaySw", &g_ui.cfg.show_overlay, g_ui.anim_state)) {
                 dex_km::save_ui_config(g_ui.cfg);
@@ -2220,7 +2434,14 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             }
 
             ImGui::Spacing();
-            if (draw_action_button("##EditKmBtn", tr(L, "Edit Keymap", "Edit Keymap"), ImVec2(224.0f, 32.0f), true, g_ui.fonts.semibold, g_ui.anim_state)) {
+            ImGui::Text("%s", tr(L, "Center crosshair", "Crosshair tengah"));
+            ImGui::SameLine(200.0f);
+            if (draw_native_switch("##KmCrosshairSw", &g_ui.cfg.show_crosshair, g_ui.anim_state)) {
+                dex_km::save_ui_config(g_ui.cfg);
+            }
+
+            ImGui::Spacing();
+            if (draw_action_button("##EditKmBtn", tr(L, "Controls Editor", "Editor Kontrol"), ImVec2(224.0f, 32.0f), true, g_ui.fonts.semibold, g_ui.anim_state)) {
                 g_ui.show_km_popover = false;
                 g_ui.editor.open(km.profile());
             }
@@ -2249,6 +2470,15 @@ void sc_ui_render(const SDL_FRect *video_rect, struct sc_size frame_size, float 
             if (draw_action_button("##ModalScDirBtn", tr(L, "Open screenshots folder", "Buka folder screenshot"),
                                    ImVec2(248.0f, 30.0f), false, g_ui.fonts.body, g_ui.anim_state)) {
                 open_screenshots_dir();
+            }
+            ImGui::Spacing();
+            if (draw_action_button("##ModalLauncherBtn", tr(L, "Back to Launcher", "Kembali ke Launcher"),
+                                   ImVec2(248.0f, 30.0f), false, g_ui.fonts.body, g_ui.anim_state)) {
+                g_return_to_launcher = true;
+                g_ui.show_settings_modal = false;
+                SDL_Event q{};
+                q.type = SDL_EVENT_QUIT;
+                SDL_PushEvent(&q);
             }
         }
         ImGui::End();
@@ -2329,6 +2559,19 @@ bool sc_ui_get_log_path(char *buf, size_t size) {
     }
     std::memcpy(buf, p.c_str(), p.size() + 1);
     return true;
+}
+
+void sc_ui_notify_display_power(bool on) {
+    if (g_ui.initialized) {
+        g_ui.screen_power_on = on;
+        g_ui.ui_dirty = true;
+    }
+}
+
+bool sc_ui_consume_return_to_launcher(void) {
+    bool ret = g_return_to_launcher;
+    g_return_to_launcher = false;
+    return ret;
 }
 
 }

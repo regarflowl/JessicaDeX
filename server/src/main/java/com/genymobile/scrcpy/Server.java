@@ -91,7 +91,8 @@ public final class Server {
         DexSessionManager dexSessionManager = null;
         if (options.getDexMode()) {
             dexSessionManager = new DexSessionManager();
-            dexSessionManager.start();
+            // Avoid double-restore race: only register JVM shutdown hook when CleanUp process is disabled
+            dexSessionManager.start(!options.getCleanup());
         }
 
         CleanUp cleanUp = null;

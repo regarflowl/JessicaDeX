@@ -105,8 +105,14 @@ struct UiConfig {
     int launcher_res_idx = 0;
     int launcher_fps_idx = 0;
     int launcher_br_idx = 0;
+    int launcher_gaming_res_idx = 0; // 0=Native, 1=1920, 2=1600, 3=1280, 4=960, 5=Custom
+    int launcher_gaming_fps_idx = 0;
+    int launcher_gaming_br_idx = 1;
+    std::string launcher_gaming_custom_size = "1600";
     bool launcher_audio = true;
-    bool launcher_screen_off = true;
+    bool launcher_screen_off = true;      // legacy compat
+    int launcher_dex_screen_mode = 2;     // 0 = On, 1 = Dim (AMOLED/No throttle), 2 = Off
+    int launcher_gaming_screen_mode = 0;  // 0 = On, 1 = Dim (AMOLED/No throttle), 2 = Off
     std::string launcher_custom_display = "1920x1080/160";
     std::string last_wifi_addr;
     int language = 0;            // 0 = English, 1 = Bahasa Indonesia

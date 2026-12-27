@@ -117,19 +117,41 @@ public final class CleanUp {
             }
         }
 
+        int restoreBrightnessMode = -1;
+        int restoreBrightness = -1;
+        if (options.getDimScreen()) {
+            try {
+                String oldMode = Settings.getAndPutValue(Settings.TABLE_SYSTEM, "screen_brightness_mode", "0");
+                if (oldMode != null && !"0".equals(oldMode)) {
+                    restoreBrightnessMode = Integer.parseInt(oldMode);
+                }
+            } catch (Exception e) {
+                Ln.w("Could not change \"screen_brightness_mode\": " + e.getMessage());
+            }
+            try {
+                String oldBright = Settings.getAndPutValue(Settings.TABLE_SYSTEM, "screen_brightness", "0");
+                if (oldBright != null && !"0".equals(oldBright)) {
+                    restoreBrightness = Integer.parseInt(oldBright);
+                }
+            } catch (Exception e) {
+                Ln.w("Could not change \"screen_brightness\": " + e.getMessage());
+            }
+        }
+
         boolean powerOffScreen = options.getPowerOffScreenOnClose();
         String[] dexRestoreArgs = dexSessionManager != null ? dexSessionManager.getRestoreArgs() : null;
 
         try {
-            run(displayId, restoreStayOn, disableShowTouches, powerOffScreen, restoreScreenOffTimeout, restoreDisplayImePolicy, dexRestoreArgs);
+            run(displayId, restoreStayOn, disableShowTouches, powerOffScreen, restoreScreenOffTimeout, restoreDisplayImePolicy,
+                    restoreBrightnessMode, restoreBrightness, dexRestoreArgs);
         } catch (IOException e) {
             Ln.e("Clean up I/O exception", e);
         }
     }
 
     private void run(int displayId, int restoreStayOn, boolean disableShowTouches, boolean powerOffScreen, int restoreScreenOffTimeout,
-            int restoreDisplayImePolicy, String[] dexRestoreArgs) throws IOException {
-        int baseLen = 9;
+            int restoreDisplayImePolicy, int restoreBrightnessMode, int restoreBrightness, String[] dexRestoreArgs) throws IOException {
+        int baseLen = 11;
         int extraLen = dexRestoreArgs != null ? dexRestoreArgs.length : 0;
         String[] cmd = new String[baseLen + extraLen];
         cmd[0] = "app_process";
@@ -141,6 +163,8 @@ public final class CleanUp {
         cmd[6] = String.valueOf(powerOffScreen);
         cmd[7] = String.valueOf(restoreScreenOffTimeout);
         cmd[8] = String.valueOf(restoreDisplayImePolicy);
+        cmd[9] = String.valueOf(restoreBrightnessMode);
+        cmd[10] = String.valueOf(restoreBrightness);
         if (dexRestoreArgs != null) {
             System.arraycopy(dexRestoreArgs, 0, cmd, baseLen, extraLen);
         }
@@ -212,6 +236,8 @@ public final class CleanUp {
         boolean powerOffScreen = Boolean.parseBoolean(args[3]);
         int restoreScreenOffTimeout = Integer.parseInt(args[4]);
         int restoreDisplayImePolicy = Integer.parseInt(args[5]);
+        int restoreBrightnessMode = args.length > 6 ? Integer.parseInt(args[6]) : -1;
+        int restoreBrightness = args.length > 7 ? Integer.parseInt(args[7]) : -1;
 
         // Dynamic option
         boolean restoreDisplayPower = false;
@@ -262,7 +288,25 @@ public final class CleanUp {
             ServiceManager.getWindowManager().setDisplayImePolicy(displayId, restoreDisplayImePolicy);
         }
 
-        int dexBaseArg = 6;
+        if (restoreBrightness != -1) {
+            Ln.i("Restoring \"screen brightness\" -> " + restoreBrightness);
+            try {
+                Settings.putValue(Settings.TABLE_SYSTEM, "screen_brightness", String.valueOf(restoreBrightness));
+            } catch (SettingsException e) {
+                Ln.e("Could not restore \"screen_brightness\"", e);
+            }
+        }
+
+        if (restoreBrightnessMode != -1) {
+            Ln.i("Restoring \"screen brightness mode\" -> " + restoreBrightnessMode);
+            try {
+                Settings.putValue(Settings.TABLE_SYSTEM, "screen_brightness_mode", String.valueOf(restoreBrightnessMode));
+            } catch (SettingsException e) {
+                Ln.e("Could not restore \"screen_brightness_mode\"", e);
+            }
+        }
+
+        int dexBaseArg = 8;
         if (args.length >= dexBaseArg + DexSessionManager.GLOBAL_KEYS.length) {
             boolean anyDexRestore = false;
             for (int i = 0; i < DexSessionManager.GLOBAL_KEYS.length; ++i) {

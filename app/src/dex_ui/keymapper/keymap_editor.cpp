@@ -94,6 +94,7 @@ void KeymapEditor::open(const KeyMapProfile &profile) {
     selected_sub_idx_ = -1;
     drag_target_ = DragTarget::None;
     rebind_target_ = RebindTarget::None;
+    confirm_delete_ = false;
     status_msg_.clear();
 
     KeymapperEngine::instance().set_paused(true);
@@ -175,7 +176,8 @@ bool KeymapEditor::process_event(const SDL_Event &event) {
 void KeymapEditor::render(const SDL_FRect &video_rect,
                           float sidebar_width,
                           UiConfig &ui_cfg,
-                          const std::function<void(const KeyMapProfile &)> &on_saved) {
+                          const std::function<void(const KeyMapProfile &)> &on_saved,
+                          const std::function<void(const std::string &)> &on_deleted) {
     if (!open_) return;
 
     ImGuiIO &io = ImGui::GetIO();
@@ -316,8 +318,8 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         if (draft_.mouse_move_map.enabled) {
             ImVec2 c = norm_to_px(draft_.mouse_move_map.start_pos, video_rect);
             bool sel = (selected_node_ == -2);
-            ImU32 col = sel ? IM_COL32(251, 191, 36, 255) : IM_COL32(229, 231, 235, 230);
-            dl->AddCircleFilled(c, 18.0f, sel ? IM_COL32(234, 88, 12, 210) : IM_COL32(23, 25, 30, 200), 24);
+            ImU32 col = sel ? IM_COL32(ahr, ahg, ahb, 255) : IM_COL32(229, 231, 235, 230);
+            dl->AddCircleFilled(c, 18.0f, sel ? IM_COL32(ar, ag, ab, 215) : IM_COL32(23, 25, 30, 200), 24);
             dl->AddCircle(c, 18.0f, col, 24, sel ? 2.5f : 1.5f);
             dl->AddLine(ImVec2(c.x - 10, c.y), ImVec2(c.x + 10, c.y), col, 1.5f);
             dl->AddLine(ImVec2(c.x, c.y - 10), ImVec2(c.x, c.y + 10), col, 1.5f);
@@ -328,8 +330,8 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             if (draft_.mouse_move_map.small_eyes.enabled) {
                 ImVec2 ec = norm_to_px(draft_.mouse_move_map.small_eyes.pos, video_rect);
                 bool esel = (selected_node_ == -3);
-                ImU32 ecol = esel ? IM_COL32(251, 191, 36, 255) : IM_COL32(147, 197, 253, 235);
-                dl->AddCircleFilled(ec, 15.0f, esel ? IM_COL32(234, 88, 12, 215) : IM_COL32(23, 25, 30, 205), 24);
+                ImU32 ecol = esel ? IM_COL32(ahr, ahg, ahb, 255) : IM_COL32(147, 197, 253, 235);
+                dl->AddCircleFilled(ec, 15.0f, esel ? IM_COL32(ar, ag, ab, 215) : IM_COL32(23, 25, 30, 205), 24);
                 dl->AddCircle(ec, 15.0f, ecol, 24, esel ? 2.5f : 1.5f);
                 std::string elbl = "Eye";
                 ImVec2 esz = ImGui::CalcTextSize(elbl.c_str());
@@ -371,7 +373,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 dl->AddLine(a, b, bd, 2.0f);
                 dl->AddCircleFilled(a, 16.0f, bg, 24);
                 dl->AddCircle(a, 16.0f, bd, 24, sel ? 2.5f : 1.5f);
-                dl->AddCircleFilled(b, 10.0f, sel ? IM_COL32(249, 115, 22, 225) : IM_COL32(55, 65, 81, 215), 16);
+                dl->AddCircleFilled(b, 10.0f, sel ? IM_COL32(ahr, ahg, ahb, 225) : IM_COL32(55, 65, 81, 215), 16);
                 dl->AddCircle(b, 10.0f, bd, 16, 1.5f);
                 std::string lbl = binding_label(n.key);
                 ImVec2 sz = ImGui::CalcTextSize(lbl.c_str());
@@ -387,7 +389,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 for (size_t j = 0; j < n.click_nodes.size(); ++j) {
                     ImVec2 p = norm_to_px(n.click_nodes[j].pos, video_rect);
                     bool ssel = sel && (selected_sub_idx_ == static_cast<int>(j));
-                    dl->AddCircleFilled(p, 15.0f, ssel ? IM_COL32(249, 115, 22, 235) : bg, 24);
+                    dl->AddCircleFilled(p, 15.0f, ssel ? IM_COL32(ahr, ahg, ahb, 235) : bg, 24);
                     dl->AddCircle(p, 15.0f, bd, 24, ssel ? 2.5f : 1.5f);
                     std::string lbl = (j == 0)
                                           ? (binding_label(n.key) + "#1")
@@ -445,7 +447,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
     bool keep_open = true;
     if (ImGui::Begin("Keymap Editor", &keep_open, pal_flags)) {
         ImGui::TextDisabled("%s", tr("Add Controls", "Tambah Kontrol"));
-        if (ImGui::Button("+ Tap (Click)", ImVec2(-1, 28))) {
+        if (ImGui::Button(tr("+ Tap (Click)", "+ Ketuk (Tap)"), ImVec2(-1, 28))) {
             KeyMapNode n;
             n.type = NodeType::Click;
             n.key = parse_qt_key("Key_F");
@@ -453,7 +455,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.nodes.push_back(n);
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
         }
-        if (ImGui::Button("+ Hold-Toggle (2x Tap)", ImVec2(-1, 28))) {
+        if (ImGui::Button(tr("+ Hold-Toggle (2x Tap)", "+ Tahan-Toggle (2x Tap)"), ImVec2(-1, 28))) {
             KeyMapNode n;
             n.type = NodeType::ClickTwice;
             n.key = parse_qt_key("Key_E");
@@ -461,7 +463,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.nodes.push_back(n);
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
         }
-        if (ImGui::Button("+ WASD Joystick", ImVec2(-1, 28))) {
+        if (ImGui::Button(tr("+ WASD Joystick", "+ Joystick WASD"), ImVec2(-1, 28))) {
             KeyMapNode n;
             n.type = NodeType::SteerWheel;
             n.center_pos = {0.18f, 0.75f};
@@ -479,7 +481,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.mouse_move_map.start_pos = {0.57f, 0.5f};
             selected_node_ = -2;
         }
-        if (ImGui::Button("+ Swipe / Drag", ImVec2(-1, 28))) {
+        if (ImGui::Button(tr("+ Swipe / Drag", "+ Geser / Drag"), ImVec2(-1, 28))) {
             KeyMapNode n;
             n.type = NodeType::Drag;
             n.key = parse_qt_key("Key_V");
@@ -489,7 +491,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             draft_.nodes.push_back(n);
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
         }
-        if (ImGui::Button("+ Multi-Tap Macro", ImVec2(-1, 28))) {
+        if (ImGui::Button(tr("+ Multi-Tap Macro", "+ Makro Multi-Tap"), ImVec2(-1, 28))) {
             KeyMapNode n;
             n.type = NodeType::ClickMulti;
             n.key = parse_qt_key("Key_G");
@@ -501,46 +503,46 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         }
 
         ImGui::Separator();
-        ImGui::TextDisabled("Selected Control");
+        ImGui::TextDisabled("%s", tr("Selected Control", "Kontrol Terpilih"));
 
         if (selected_node_ == -2 && draft_.mouse_move_map.enabled) {
             ImGui::Text("FPS Aim Lock");
             std::string btn = (rebind_target_ == RebindTarget::SwitchKey)
-                                  ? "Press any key..."
-                                  : ("Switch Key: " + binding_label(draft_.switch_key));
+                                  ? tr("Press any key...", "Tekan tombol...")
+                                  : (std::string(tr("Switch Key: ", "Tombol Kunci: ")) + binding_label(draft_.switch_key));
             if (ImGui::Button(btn.c_str(), ImVec2(-1, 26))) {
                 rebind_target_ = RebindTarget::SwitchKey;
             }
             ImGui::SliderFloat("Sens X", &draft_.mouse_move_map.speed_ratio_x, 0.1f, 5.0f, "%.2f");
             ImGui::SliderFloat("Sens Y", &draft_.mouse_move_map.speed_ratio_y, 0.1f, 5.0f, "%.2f");
             bool eye_en = draft_.mouse_move_map.small_eyes.enabled;
-            if (ImGui::Checkbox("Free-Look (Eye)", &eye_en)) {
+            if (ImGui::Checkbox(tr("Free-Look (Eye)", "Lihat Sekeliling (Mata)"), &eye_en)) {
                 draft_.mouse_move_map.small_eyes.enabled = eye_en;
                 if (eye_en && !draft_.mouse_move_map.small_eyes.key.is_valid()) {
                     draft_.mouse_move_map.small_eyes.key = parse_qt_key("Key_Alt");
                     draft_.mouse_move_map.small_eyes.pos = {0.80f, 0.30f};
                 }
             }
-            if (ImGui::Button("Delete Aim Lock", ImVec2(-1, 26))) {
+            if (ImGui::Button(tr("Delete Aim Lock", "Hapus Aim Lock"), ImVec2(-1, 26))) {
                 draft_.mouse_move_map.enabled = false;
                 selected_node_ = -1;
             }
         } else if (selected_node_ == -3 && draft_.mouse_move_map.enabled && draft_.mouse_move_map.small_eyes.enabled) {
-            ImGui::Text("Free-Look (Eye)");
+            ImGui::Text("%s", tr("Free-Look (Eye)", "Lihat Sekeliling (Mata)"));
             std::string btn = (rebind_target_ == RebindTarget::SmallEyesKey)
-                                  ? "Press any key..."
-                                  : ("Key: " + binding_label(draft_.mouse_move_map.small_eyes.key));
+                                  ? tr("Press any key...", "Tekan tombol...")
+                                  : (std::string(tr("Key: ", "Tombol: ")) + binding_label(draft_.mouse_move_map.small_eyes.key));
             if (ImGui::Button(btn.c_str(), ImVec2(-1, 26))) {
                 rebind_target_ = RebindTarget::SmallEyesKey;
             }
-            if (ImGui::Button("Disable Free-Look", ImVec2(-1, 26))) {
+            if (ImGui::Button(tr("Disable Free-Look", "Matikan Free-Look"), ImVec2(-1, 26))) {
                 draft_.mouse_move_map.small_eyes.enabled = false;
                 selected_node_ = -1;
             }
         } else if (selected_node_ >= 0 && selected_node_ < static_cast<int>(draft_.nodes.size())) {
             auto &n = draft_.nodes[selected_node_];
             if (n.type == NodeType::SteerWheel) {
-                ImGui::Text("WASD Joystick");
+                ImGui::Text("%s", tr("WASD Joystick", "Joystick WASD"));
                 float rad = n.left_offset;
                 if (ImGui::SliderFloat("Radius", &rad, 0.03f, 0.28f, "%.2f")) {
                     float aspect = std::clamp(video_rect.w / std::max(1.0f, video_rect.h), 0.4f, 3.0f);
@@ -548,29 +550,29 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                     n.up_offset = n.down_offset = std::clamp(rad * aspect, 0.03f, 0.45f);
                 }
                 auto rebind_btn = [&](const char *lbl, RebindTarget t, const KeyBinding &kb) {
-                    std::string s = (rebind_target_ == t) ? "Press key..." : (std::string(lbl) + ": " + binding_label(kb));
+                    std::string s = (rebind_target_ == t) ? tr("Press key...", "Tekan tombol...") : (std::string(lbl) + ": " + binding_label(kb));
                     if (ImGui::Button(s.c_str(), ImVec2(-1, 22))) rebind_target_ = t;
                 };
-                rebind_btn("Up", RebindTarget::SteerUp, n.up_key);
-                rebind_btn("Down", RebindTarget::SteerDown, n.down_key);
-                rebind_btn("Left", RebindTarget::SteerLeft, n.left_key);
-                rebind_btn("Right", RebindTarget::SteerRight, n.right_key);
+                rebind_btn(tr("Up", "Atas"), RebindTarget::SteerUp, n.up_key);
+                rebind_btn(tr("Down", "Bawah"), RebindTarget::SteerDown, n.down_key);
+                rebind_btn(tr("Left", "Kiri"), RebindTarget::SteerLeft, n.left_key);
+                rebind_btn(tr("Right", "Kanan"), RebindTarget::SteerRight, n.right_key);
             } else if (n.type == NodeType::ClickMulti) {
-                ImGui::Text("Multi-Tap (%zu steps)", n.click_nodes.size());
+                ImGui::Text(tr("Multi-Tap (%zu steps)", "Multi-Tap (%zu langkah)"), n.click_nodes.size());
                 std::string btn = (rebind_target_ == RebindTarget::NodeKey)
-                                      ? "Press any key..."
-                                      : ("Key: " + binding_label(n.key));
+                                      ? tr("Press any key...", "Tekan tombol...")
+                                      : (std::string(tr("Key: ", "Tombol: ")) + binding_label(n.key));
                 if (ImGui::Button(btn.c_str(), ImVec2(-1, 26))) {
                     rebind_target_ = RebindTarget::NodeKey;
                 }
                 for (size_t j = 0; j < n.click_nodes.size(); ++j) {
                     ImGui::PushID(static_cast<int>(j));
-                    std::string dlbl = "Step #" + std::to_string(j + 1) + " ms";
+                    std::string dlbl = std::string(tr("Step #", "Langkah #")) + std::to_string(j + 1) + " ms";
                     ImGui::SetNextItemWidth(120.0f);
                     ImGui::DragInt(dlbl.c_str(), &n.click_nodes[j].delay_ms, 5, 0, 5000);
                     ImGui::PopID();
                 }
-                if (ImGui::Button("+ Step", ImVec2(108, 24))) {
+                if (ImGui::Button(tr("+ Step", "+ Langkah"), ImVec2(108, 24))) {
                     NormPos p = n.click_nodes.empty() ? NormPos{0.5f, 0.5f}
                                                       : NormPos{std::min(0.95f, n.click_nodes.back().pos.x + 0.06f),
                                                                 n.click_nodes.back().pos.y};
@@ -578,7 +580,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                     selected_sub_idx_ = static_cast<int>(n.click_nodes.size()) - 1;
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("- Step", ImVec2(108, 24)) && n.click_nodes.size() > 1) {
+                if (ImGui::Button(tr("- Step", "- Langkah"), ImVec2(108, 24)) && n.click_nodes.size() > 1) {
                     n.click_nodes.pop_back();
                     if (selected_sub_idx_ >= static_cast<int>(n.click_nodes.size())) {
                         selected_sub_idx_ = static_cast<int>(n.click_nodes.size()) - 1;
@@ -586,29 +588,31 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 }
             } else {
                 const char *type_lbl = (n.type == NodeType::Drag)
-                    ? "Swipe / Drag"
-                    : (n.type == NodeType::ClickTwice ? "Hold-Toggle (2x Tap)" : "Tap / Click");
+                    ? tr("Swipe / Drag", "Geser / Drag")
+                    : (n.type == NodeType::ClickTwice ? tr("Hold-Toggle (2x Tap)", "Tahan-Toggle (2x Tap)")
+                                                      : tr("Tap / Click", "Ketuk / Tap"));
                 ImGui::Text("%s", type_lbl);
                 std::string btn = (rebind_target_ == RebindTarget::NodeKey)
-                                      ? "Press any key..."
-                                      : ("Key: " + binding_label(n.key));
+                                      ? tr("Press any key...", "Tekan tombol...")
+                                      : (std::string(tr("Key: ", "Tombol: ")) + binding_label(n.key));
                 if (ImGui::Button(btn.c_str(), ImVec2(-1, 26))) {
                     rebind_target_ = RebindTarget::NodeKey;
                 }
                 if (n.type == NodeType::Drag) {
-                    ImGui::SliderFloat("Speed", &n.drag_speed, 0.2f, 4.0f, "%.1f");
+                    ImGui::SliderFloat(tr("Speed", "Kecepatan"), &n.drag_speed, 0.2f, 4.0f, "%.1f");
                 } else if (n.type == NodeType::Click) {
                     if (ImGui::Checkbox(tr("Drag camera on fire", "Geser kamera saat tembak"), &n.drag_fire)) {
                         n.has_drag_fire = true;
                     }
                 }
             }
-            if (ImGui::Button("Delete Node (Del)", ImVec2(-1, 26))) {
+            if (ImGui::Button(tr("Delete Node (Del)", "Hapus Node (Del)"), ImVec2(-1, 26))) {
                 draft_.nodes.erase(draft_.nodes.begin() + selected_node_);
                 selected_node_ = -1;
             }
         } else {
-            ImGui::TextWrapped("Click any node on screen to configure or drag it.");
+            ImGui::TextWrapped("%s", tr("Click any node on screen to configure or drag it.",
+                                        "Klik node mana saja di layar untuk mengatur atau menggesernya."));
         }
 
         ImGui::Separator();
@@ -644,28 +648,30 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         ImGui::TextDisabled("%s", tr("Profile", "Profil"));
         ImGui::InputText("##ProfName", name_buf_, sizeof(name_buf_));
 
-        auto do_save = [&](bool as_new) {
+        auto do_save = [&]() {
             std::string nm;
             std::string err;
             if (!validate_profile_name(name_buf_, nm, ui_cfg.language == 1, err)) {
                 status_msg_ = err;
                 return;
             }
+            confirm_delete_ = false;
             std::snprintf(name_buf_, sizeof(name_buf_), "%s", nm.c_str());
             draft_.name = nm;
             fs::path path = get_profiles_dir_path() / path_from_utf8(nm + ".json");
             draft_.file_path = path_to_utf8(path);
             if (save_profile(draft_.file_path, draft_)) {
-                status_msg_ = as_new ? ("Saved as " + nm + ".json") : ("Saved " + nm + ".json");
+                status_msg_ = std::string(tr("Saved ", "Tersimpan ")) + nm + ".json";
                 if (on_saved) on_saved(draft_);
             } else {
                 status_msg_ = tr("Error: could not write file", "Error: gagal menulis file");
             }
         };
 
-        if (ImGui::Button(tr("Save", "Simpan"), ImVec2(108, 28))) do_save(false);
+        if (ImGui::Button(tr("Save", "Simpan"), ImVec2(108, 28))) do_save();
         ImGui::SameLine();
         if (ImGui::Button(tr("New", "Baru"), ImVec2(108, 28))) {
+            confirm_delete_ = false;
             draft_ = KeyMapProfile{};
             draft_.name = "new_profile";
             draft_.switch_key = parse_qt_key("Key_QuoteLeft");
@@ -673,7 +679,42 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             selected_node_ = -1;
             status_msg_ = tr("New empty profile", "Profil baru kosong");
         }
+        if (ImGui::Button(tr("Duplicate", "Duplikat"), ImVec2(108, 26))) {
+            confirm_delete_ = false;
+            std::string base = name_buf_;
+            if (base.empty()) base = "profile";
+            std::string copy_name = base + "_copy";
+            if (copy_name.size() > 64) copy_name.resize(64);
+            std::snprintf(name_buf_, sizeof(name_buf_), "%s", copy_name.c_str());
+            do_save();
+        }
+        ImGui::SameLine();
+        const char *del_lbl = confirm_delete_
+            ? tr("Confirm Del?", "Yakin Hapus?")
+            : tr("Delete", "Hapus");
+        if (ImGui::Button(del_lbl, ImVec2(108, 26))) {
+            if (!draft_.file_path.empty()) {
+                if (!confirm_delete_) {
+                    confirm_delete_ = true;
+                    status_msg_ = tr("Click again to delete file", "Klik lagi untuk hapus file");
+                } else {
+                    std::error_code ec;
+                    fs::path fp = path_from_utf8(draft_.file_path);
+                    bool removed = fs::remove(fp, ec);
+                    confirm_delete_ = false;
+                    if (removed) {
+                        std::string old_name = draft_.name;
+                        draft_.file_path.clear();
+                        status_msg_ = std::string(tr("Deleted ", "Dihapus ")) + old_name;
+                        if (on_deleted) on_deleted(old_name);
+                    } else {
+                        status_msg_ = tr("Could not delete file", "Gagal menghapus file");
+                    }
+                }
+            }
+        }
         if (ImGui::Button(tr("Reload", "Muat Ulang"), ImVec2(108, 26))) {
+            confirm_delete_ = false;
             if (!draft_.file_path.empty()) {
                 KeyMapProfile reloaded;
                 if (load_profile(draft_.file_path, reloaded)) {
@@ -685,6 +726,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         }
         ImGui::SameLine();
         if (ImGui::Button(tr("Done", "Selesai"), ImVec2(108, 26))) {
+            confirm_delete_ = false;
             close();
         }
 

@@ -7,6 +7,7 @@
 
 #include "android/input.h"
 #include "android/keycodes.h"
+#include "dex_ui/dex_ui.h"
 #include "events.h"
 #include "input_events.h"
 #include "screen.h"
@@ -219,6 +220,8 @@ set_display_power(struct sc_input_manager *im, bool on) {
 
     if (!sc_controller_push_msg(im->controller, &msg)) {
         LOGW("Could not request 'set screen power mode'");
+    } else {
+        sc_ui_notify_display_power(on);
     }
 }
 

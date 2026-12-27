@@ -143,14 +143,19 @@ void render_keymap_overlay(const KeyMapProfile &profile,
                 draw_centered_text(dl, p, col_text, lbl);
             }
         } else {
+            // MSI App Player / BlueStacks style rounded keycap pill
             ImVec2 c = norm_to_screen(n.pos, video_rect);
             std::string lbl = binding_label(n.key);
             if (n.type == NodeType::ClickTwice) {
                 lbl += " 2x";
             }
-            float rad = std::max(15.0f, ImGui::CalcTextSize(lbl.c_str()).x * 0.5f + 7.0f);
-            dl->AddCircleFilled(c, rad, active ? col_bg_active : col_bg, 24);
-            dl->AddCircle(c, rad, active ? col_border_active : col_border, 24, 1.5f);
+            ImVec2 tsz = ImGui::CalcTextSize(lbl.c_str());
+            float pw = std::max(26.0f, tsz.x + 12.0f);
+            float ph = std::max(22.0f, tsz.y + 8.0f);
+            ImVec2 p0(c.x - pw * 0.5f, c.y - ph * 0.5f);
+            ImVec2 p1(c.x + pw * 0.5f, c.y + ph * 0.5f);
+            dl->AddRectFilled(p0, p1, active ? col_bg_active : col_bg, 5.0f);
+            dl->AddRect(p0, p1, active ? col_border_active : col_border, 5.0f, 0, active ? 1.8f : 1.2f);
             draw_centered_text(dl, c, col_text, lbl);
         }
     }
@@ -169,7 +174,10 @@ void render_keymap_overlay(const KeyMapProfile &profile,
         dl->AddRect(pmin, pmax, IM_COL32(251, 191, 36, 235), 12.0f, 0, 1.3f);
         dl->AddText(ImVec2(pmin.x + 12.0f, pmin.y + 4.0f), IM_COL32(251, 191, 36, 255), pill.c_str());
     } else if (mouse_locked && profile.mouse_move_map.enabled) {
-        std::string pill = "Aim Lock ON - Press " + binding_label(profile.switch_key) + " or Esc to release";
+        std::string sw_lbl = binding_label(profile.switch_key);
+        std::string pill = (lang == 1)
+            ? ("Aim Lock AKTIF - Tekan " + sw_lbl + " atau Esc untuk lepas")
+            : ("Aim Lock ON - Press " + sw_lbl + " or Esc to release");
         ImVec2 sz = ImGui::CalcTextSize(pill.c_str());
         float cx = video_rect.x + video_rect.w * 0.5f;
         ImVec2 pmin(cx - sz.x * 0.5f - 12.0f, video_rect.y + 10.0f);
