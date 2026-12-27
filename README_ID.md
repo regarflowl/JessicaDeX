@@ -6,10 +6,10 @@ Fork dari [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) denga
 
 ## Fitur
 
-- **Launcher (`JessicaDeX.exe`)**: Binary GUI Windows (tanpa jendela CMD) dengan deteksi ADB USB & Wireless (`TCP/IP`), opsi layar/FPS/bitrate (`8M–50M`), penerusan audio, tema terang/gelap, pilihan warna aksen, dan bahasa EN/ID.
-- **Mode Gaming (tanpa root)**: Mirror layar utama dengan sidebar kanan yang dapat disembunyikan (Home, Back, Volume, screenshot PNG, daya layar HP, layar penuh, kontrol keymapper, info sesi).
+- **Launcher (`JessicaDeX.exe`)**: Binary GUI Windows HiDPI (tanpa jendela CMD) dengan deteksi ADB USB & Wireless (`TCP/IP`) async, template resolusi + Kustom untuk DeX maupun Gaming, preferensi FPS/bitrate (`8M–50M`) & layar HP (`Nyala / Redup / Mati`) per mode, penerusan audio, tema terang/gelap, 5 palet aksen, log error (`jessicadex.log`), dan bahasa EN/ID.
+- **Mode Gaming (tanpa root)**: Mirror layar utama dengan sidebar kanan ramping bergaya MSI App Player (Layar Penuh `F11`, Volume, Kontrol Game, toggle HUD `Ctrl+Shift+H`, Editor Kontrol, Screenshot `Ctrl+Shift+S`, live FPS badge, Back/Home/Recent Apps, Info Sesi + Kembali ke Launcher) dan keyboard SDK.
 - **Mode Samsung DeX (butuh root)**: Menjalankan `scrcpy-server` sebagai `uid=0` dan membuat trusted virtual display (`VIRTUAL_DISPLAY_FLAG_TRUSTED` + `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH`) untuk menjalankan `Task(Desk)` dan `DexTaskbarWindow` One UI 9.0 tanpa sidebar.
-- **Keymapper & Editor**: Mesin input multi-touch yang mendukung profil JSON `barry-ran/QtScrcpy` (`profiles/*.json`), joystick WASD yang bisa diubah ukurannya, FPS mouse-look relatif, node tap/multi-tap/drag/free-look, dan overlay crosshair tengah.
+- **Keymapper & Editor**: Mesin input multi-touch yang mendukung profil JSON `barry-ran/QtScrcpy` (`profiles/*.json`), joystick WASD yang bisa diubah ukurannya, FPS mouse-look relatif (250 Hz), node tap/hold-toggle 2x/multi-tap/drag/free-look (keyboard + mouse + Numpad + fallback scancode non-Latin), hotkey jeda chat `F1` / ``Ctrl+` ``, dan overlay crosshair tengah.
 
 ## Persyaratan
 
@@ -35,18 +35,19 @@ Fork dari [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) denga
 Menjalankan dengan argumen akan melewati launcher:
 
 ```sh
-# Samsung DeX (virtual display root 1920x1080/160, 60fps, 6M, keyboard UHID, layar HP mati)
+# Samsung DeX (virtual display root 1920x1080/160, 60fps, 8M, keyboard UHID, layar HP mati)
 JessicaDeX --dex
 
 # Paksa buka launcher
 JessicaDeX --gui
 
-# Resolusi layar kustom
-JessicaDeX --dex --new-display=2560x1440/200
+# Mode Gaming dengan layar HP redup (hemat baterai tanpa throttle VSync/FPS)
+JessicaDeX --dim-screen --max-size=1920
 ```
 
 - `--root`: Menjalankan `scrcpy-server` sebagai `uid=0` via `su -c`.
-- `--dex`: Mengaktifkan `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=sdk`, `--mouse-bind=++++`, `--max-fps=60`, `--video-bit-rate=6M`, dan `--turn-screen-off`.
+- `--dex`: Mengaktifkan `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=sdk`, `--mouse-bind=++++`, `--max-fps=60`, `--video-bit-rate=8M`, dan `--turn-screen-off`.
+- `--dim-screen`: Meredupkan brightness layar HP ke minimum tanpa `POWER_MODE_OFF` (menjaga VSync/FPS tetap penuh) dan mengembalikannya otomatis saat keluar.
 - `--gui`: Menampilkan jendela launcher.
 
 ## Keymapper
@@ -55,7 +56,7 @@ Profil disimpan di `profiles/*.json` sejajar dengan `JessicaDeX.exe` (tersedia `
 
 - Klik tombol **Keymapper** di sidebar untuk mengaktifkan/mematikan engine, memilih profil, atau mengatur opasitas HUD (`0–100%`).
 - Klik **Edit Keymap** untuk menambah, menggeser, mengubah ukuran WASD (lewat titik handle), mengganti tombol, menghapus (`Delete`), mengatur crosshair tengah, lalu simpan.
-- Tekan `switchKey` (default `` ` ``) atau `Esc` untuk mengunci/melepas FPS Aim Lock.
+- Tekan `switchKey` (default `` ` ``) atau `Esc` untuk mengunci/melepas FPS Aim Lock, dan tekan `F1` (atau ``Ctrl+` ``) untuk menjeda/melanjutkan keybind saat mengetik chat in-game.
 
 ## Keterbatasan
 

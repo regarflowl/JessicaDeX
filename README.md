@@ -6,10 +6,10 @@ A fork of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) with 
 
 ## Features
 
-- **Launcher (`JessicaDeX.exe`)**: Windows GUI executable (no console window) with USB and Wireless ADB (`TCP/IP`) device detection, display/FPS/bitrate (`8M–50M`) options, audio forwarding, light/dark themes, accent color presets, and EN/ID UI.
-- **Gaming mode (no root required)**: Mirrors the main screen with a collapsible right sidebar (Home, Back, Volume, PNG screenshot, screen power, fullscreen, keymapper controls, session info).
+- **Launcher (`JessicaDeX.exe`)**: HiDPI Windows GUI executable (no console window) with USB and async Wireless ADB (`TCP/IP`) device detection, display templates + custom sizing for both DeX and Gaming, per-mode FPS/bitrate (`8M–50M`) & phone screen (`On / Dim / Off`), audio forwarding, light/dark themes, 5 accent palettes, error logging (`jessicadex.log`), and EN/ID UI.
+- **Gaming mode (no root required)**: Mirrors the main screen with an MSI App Player-style collapsible right sidebar (Fullscreen `F11`, Volume, Game Controls, HUD toggle `Ctrl+Shift+H`, Controls Editor, Screenshot `Ctrl+Shift+S`, live FPS badge, Back/Home/Recent Apps, Session Info with Back to Launcher) and SDK keyboard input.
 - **Samsung DeX mode (root required)**: Runs `scrcpy-server` as `uid=0` and creates a trusted virtual display (`VIRTUAL_DISPLAY_FLAG_TRUSTED` + `VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH`) to start One UI 9.0's `Task(Desk)` and `DexTaskbarWindow` without a sidebar.
-- **Keymapper & Editor**: Multi-touch input engine supporting `barry-ran/QtScrcpy` JSON profiles (`profiles/*.json`), resizable WASD wheel, relative FPS mouse-look, tap/multi-tap/drag/free-look nodes, and a center crosshair overlay.
+- **Keymapper & Editor**: Multi-touch input engine supporting `barry-ran/QtScrcpy` JSON profiles (`profiles/*.json`), resizable WASD wheel, relative FPS mouse-look (250 Hz), tap/hold-toggle/multi-tap/drag/free-look nodes (keyboard + mouse + Numpad + non-Latin scancode fallback), `F1` / `Ctrl+~` chat-pause hotkey, and a center crosshair overlay.
 
 ## Requirements
 
@@ -35,18 +35,19 @@ A fork of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (v5.2) with 
 Passing arguments skips the launcher:
 
 ```sh
-# Samsung DeX (root virtual display 1920x1080/160, 60fps, 6M, UHID keyboard, screen off)
+# Samsung DeX (root virtual display 1920x1080/160, 60fps, 8M, UHID keyboard, screen off)
 JessicaDeX --dex
 
 # Open launcher explicitly
 JessicaDeX --gui
 
-# Custom display resolution
-JessicaDeX --dex --new-display=2560x1440/200
+# Gaming / Mirror with dimmed screen (avoids VSync/FPS throttling)
+JessicaDeX --dim-screen --max-size=1920
 ```
 
 - `--root`: Run `scrcpy-server` as `uid=0` via `su -c`.
-- `--dex`: Enables `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=sdk`, `--mouse-bind=++++`, `--max-fps=60`, `--video-bit-rate=6M`, and `--turn-screen-off`.
+- `--dex`: Enables `--root`, `--vd-desktop-mode`, `--new-display=1920x1080/160`, `--keyboard=uhid`, `--mouse=sdk`, `--mouse-bind=++++`, `--max-fps=60`, `--video-bit-rate=8M`, and `--turn-screen-off`.
+- `--dim-screen`: Dims phone brightness to minimum without `POWER_MODE_OFF` (preserves hardware VSync/FPS) and restores it automatically on exit.
 - `--gui`: Show the launcher window.
 
 ## Keymapper
@@ -55,7 +56,7 @@ Profiles are stored in `profiles/*.json` next to `JessicaDeX.exe` (`fps_default.
 
 - Open the **Keymapper** button on the sidebar to toggle the engine, select a profile, or adjust HUD opacity (`0–100%`).
 - Click **Edit Keymap** to add, drag, resize (WASD handle), rebind, or delete (`Delete`) controls, configure the center crosshair, and save.
-- Press `switchKey` (default `` ` ``) or `Esc` to toggle/release FPS Aim Lock.
+- Press `switchKey` (default `` ` ``) or `Esc` to toggle/release FPS Aim Lock, and `F1` (or ``Ctrl+` ``) to pause/resume keybinds for in-game chat.
 
 ## Known Limitations
 

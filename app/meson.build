@@ -70,6 +70,7 @@ src = [
     'src/util/thread.c',
     'src/util/tick.c',
     'src/util/timeout.c',
+    'src/dex_ui/adb_probe.cpp',
     'src/dex_ui/dex_ui.cpp',
     'src/dex_ui/keymapper/qt_key_map.cpp',
     'src/dex_ui/keymapper/keymap_loader.cpp',
@@ -360,6 +361,14 @@ if get_option('buildtype') == 'debug'
         ]],
         ['test_vector', [
             'tests/test_vector.c',
+        ]],
+        ['test_keymapper', [
+            'tests/test_keymapper.cpp',
+            'src/dex_ui/adb_probe.cpp',
+            'src/dex_ui/keymapper/keymap_loader.cpp',
+            'src/dex_ui/keymapper/qt_key_map.cpp',
+            'src/dex_ui/keymapper/touch_pool.cpp',
+            'src/dex_ui/keymapper/keymapper_engine.cpp',
         ]],
     ]
 
