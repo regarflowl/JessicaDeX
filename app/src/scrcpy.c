@@ -97,7 +97,8 @@ static enum scrcpy_exit_code
 event_loop(struct scrcpy *s, bool has_screen) {
     SDL_Event event;
     for (;;) {
-        bool got = has_screen ? SDL_WaitEventTimeout(&event, 16)
+        int wait_ms = (has_screen && sc_keymapper_needs_fast_tick()) ? 2 : 16;
+        bool got = has_screen ? SDL_WaitEventTimeout(&event, wait_ms)
                               : SDL_WaitEvent(&event);
         if (!got) {
             if (has_screen) {

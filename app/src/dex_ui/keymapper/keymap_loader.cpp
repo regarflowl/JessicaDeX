@@ -195,6 +195,15 @@ bool load_profile(const std::string &path, KeyMapProfile &out) {
                 node.key = parse_qt_key(jn.value("key", ""));
                 node.pos = read_pos(jn.value("pos", json::object()));
                 node.switch_map = jn.value("switchMap", false);
+                if (jn.contains("dragFire") && jn["dragFire"].is_boolean()) {
+                    node.drag_fire = jn["dragFire"].get<bool>();
+                    node.has_drag_fire = true;
+                } else {
+                    node.drag_fire = (node.key.mouse_button == SDL_BUTTON_LEFT &&
+                                      node.pos.x >= 0.5f &&
+                                      out.mouse_move_map.enabled);
+                    node.has_drag_fire = false;
+                }
             } else if (type_str == "KMT_CLICK_TWICE") {
                 node.type = NodeType::ClickTwice;
                 node.key = parse_qt_key(jn.value("key", ""));
@@ -268,6 +277,9 @@ bool save_profile(const std::string &path, const KeyMapProfile &profile) {
                 jn["key"] = n.key.qt_name;
                 jn["pos"] = write_pos(n.pos);
                 jn["switchMap"] = n.switch_map;
+                if (n.has_drag_fire || n.drag_fire) {
+                    jn["dragFire"] = n.drag_fire;
+                }
                 break;
             case NodeType::ClickTwice:
                 jn["type"] = "KMT_CLICK_TWICE";

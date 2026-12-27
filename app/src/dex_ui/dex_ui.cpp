@@ -124,7 +124,7 @@ static float animate_id(std::unordered_map<ImGuiID, float> &map, ImGuiID id, flo
     return val;
 }
 
-static void load_native_fonts(FontSet &out) {
+static void load_native_fonts(FontSet &out, float dpi_scale = 1.0f) {
     ImGuiIO &io = ImGui::GetIO();
     io.Fonts->Clear();
 
@@ -132,6 +132,7 @@ static void load_native_fonts(FontSet &out) {
     cfg.OversampleH = 2;
     cfg.OversampleV = 2;
     cfg.PixelSnapH = true;
+    cfg.RasterizerDensity = std::clamp(dpi_scale, 1.0f, 3.0f);
 
     const char *reg_candidates[] = {
         "C:\\Windows\\Fonts\\SegUIVar.ttf",
@@ -176,6 +177,7 @@ static void load_native_fonts(FontSet &out) {
             icfg.OversampleH = 3;
             icfg.OversampleV = 3;
             icfg.PixelSnapH = true;
+            icfg.RasterizerDensity = std::clamp(dpi_scale, 1.0f, 3.0f);
             out.icons = io.Fonts->AddFontFromFileTTF(p, 16.0f, &icfg);
             break;
         }
@@ -1164,7 +1166,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
 
     const int win_w = 640;
     const int win_h = 444;
-    SDL_Window *win = SDL_CreateWindow("JessicaDeX", win_w, win_h, 0);
+    SDL_Window *win = SDL_CreateWindow("JessicaDeX", win_w, win_h, SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!win) {
         SDL_Quit();
         return false;
@@ -1184,7 +1186,7 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     FontSet fonts;
-    load_native_fonts(fonts);
+    load_native_fonts(fonts, SDL_GetWindowPixelDensity(win));
     apply_native_theme(light_theme, accent_idx, win);
     ImGui_ImplSDL3_InitForSDLRenderer(win, ren);
     ImGui_ImplSDLRenderer3_Init(ren);
@@ -1845,7 +1847,9 @@ bool sc_ui_run_launcher(struct scrcpy_options *opts) {
     opts->audio_playback = enable_audio;
     opts->audio_buffer = SC_TICK_FROM_MS(30);
     opts->turn_screen_off = turn_screen_off;
-    opts->keyboard_input_mode = SC_KEYBOARD_INPUT_MODE_UHID;
+    opts->keyboard_input_mode = (preset_mode == 0)
+        ? SC_KEYBOARD_INPUT_MODE_UHID
+        : SC_KEYBOARD_INPUT_MODE_SDK;
     opts->mouse_input_mode = SC_MOUSE_INPUT_MODE_SDK;
 
     static const struct sc_mouse_binding_set forward = {
@@ -1879,7 +1883,7 @@ bool sc_ui_init(SDL_Window *window, SDL_Renderer *renderer,
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     g_ui.cfg = dex_km::load_ui_config();
-    load_native_fonts(g_ui.fonts);
+    load_native_fonts(g_ui.fonts, SDL_GetWindowPixelDensity(window));
     apply_native_theme(g_ui.cfg.light_theme, g_ui.cfg.accent_palette, window);
 
     if (!ImGui_ImplSDL3_InitForSDLRenderer(window, renderer)) {

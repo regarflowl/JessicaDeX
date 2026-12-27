@@ -50,12 +50,53 @@ bool TouchPool::is_active(uint64_t pointer_id) const {
     return idx < kMaxFingers && slots_[idx].used;
 }
 
+static void transform_norm_for_orientation(float nx, float ny,
+                                           enum sc_orientation orientation,
+                                           float &out_fx, float &out_fy) {
+    switch (orientation) {
+        case SC_ORIENTATION_0:
+            out_fx = nx;
+            out_fy = ny;
+            break;
+        case SC_ORIENTATION_90:
+            out_fx = ny;
+            out_fy = 1.0f - nx;
+            break;
+        case SC_ORIENTATION_180:
+            out_fx = 1.0f - nx;
+            out_fy = 1.0f - ny;
+            break;
+        case SC_ORIENTATION_270:
+            out_fx = 1.0f - ny;
+            out_fy = nx;
+            break;
+        case SC_ORIENTATION_FLIP_0:
+            out_fx = 1.0f - nx;
+            out_fy = ny;
+            break;
+        case SC_ORIENTATION_FLIP_90:
+            out_fx = 1.0f - ny;
+            out_fy = 1.0f - nx;
+            break;
+        case SC_ORIENTATION_FLIP_180:
+            out_fx = nx;
+            out_fy = 1.0f - ny;
+            break;
+        case SC_ORIENTATION_FLIP_270:
+        default:
+            out_fx = ny;
+            out_fy = nx;
+            break;
+    }
+}
+
 void TouchPool::send_touch(struct sc_controller *ctrl,
                            enum android_motionevent_action action,
                            uint64_t pointer_id,
                            float norm_x, float norm_y,
                            struct sc_size frame_size,
-                           float pressure) {
+                           float pressure,
+                           enum sc_orientation orientation) {
     if (!ctrl || pointer_id == 0 || frame_size.width == 0 || frame_size.height == 0) {
         return;
     }
@@ -68,6 +109,10 @@ void TouchPool::send_touch(struct sc_controller *ctrl,
         slot.last_y = norm_y;
     }
 
+    float fx = norm_x;
+    float fy = norm_y;
+    transform_norm_for_orientation(norm_x, norm_y, orientation, fx, fy);
+
     struct sc_control_msg msg;
     std::memset(&msg, 0, sizeof(msg));
     msg.type = SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT;
@@ -77,20 +122,22 @@ void TouchPool::send_touch(struct sc_controller *ctrl,
     msg.inject_touch_event.pointer_id = pointer_id;
     msg.inject_touch_event.position.screen_size = frame_size;
     msg.inject_touch_event.position.point.x =
-        static_cast<int32_t>(norm_x * static_cast<float>(frame_size.width - 1));
+        static_cast<int32_t>(fx * static_cast<float>(frame_size.width - 1));
     msg.inject_touch_event.position.point.y =
-        static_cast<int32_t>(norm_y * static_cast<float>(frame_size.height - 1));
+        static_cast<int32_t>(fy * static_cast<float>(frame_size.height - 1));
     msg.inject_touch_event.pressure = pressure;
 
     sc_controller_push_msg(ctrl, &msg);
 }
 
-void TouchPool::release_all(struct sc_controller *ctrl, struct sc_size frame_size) {
+void TouchPool::release_all(struct sc_controller *ctrl,
+                            struct sc_size frame_size,
+                            enum sc_orientation orientation) {
     for (int i = 0; i < kMaxFingers; ++i) {
         if (slots_[i].used) {
             uint64_t pid = kBasePointerId + static_cast<uint64_t>(i);
             send_touch(ctrl, AMOTION_EVENT_ACTION_UP, pid,
-                       slots_[i].last_x, slots_[i].last_y, frame_size, 0.0f);
+                       slots_[i].last_x, slots_[i].last_y, frame_size, 0.0f, orientation);
             slots_[i].used = false;
         }
     }

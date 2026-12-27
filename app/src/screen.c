@@ -21,7 +21,9 @@ set_aspect_ratio(struct sc_screen *screen, struct sc_size content_size) {
     assert(content_size.width && content_size.height);
 
     if (screen->window_aspect_ratio_lock) {
-        float ar = (float) content_size.width / content_size.height;
+        int sidebar_w = sc_ui_get_sidebar_width();
+        float ar = (float) (content_size.width + (sidebar_w > 0 ? sidebar_w : 0))
+                 / content_size.height;
         bool ok = SDL_SetWindowAspectRatio(screen->window, ar, ar);
         if (!ok) {
             LOGW("Could not set window aspect ratio: %s", SDL_GetError());
@@ -658,6 +660,7 @@ sc_screen_init(struct sc_screen *screen,
     sc_ui_init(screen->window, screen->renderer, screen->controller,
                params->dex_opts);
     sc_keymapper_init(screen->window, screen->controller);
+    sc_keymapper_set_orientation(screen->orientation);
 
 #ifdef SC_DISPLAY_FORCE_OPENGL_CORE_PROFILE
     screen->gl_context = NULL;
@@ -826,6 +829,10 @@ sc_screen_show_initial_window(struct sc_screen *screen) {
     };
 
     struct sc_size window_size = sc_screen_get_initial_optimal_size(screen);
+    int sidebar_w = sc_ui_get_sidebar_width();
+    if (sidebar_w > 0 && window_size.width <= UINT16_MAX - (uint16_t) sidebar_w) {
+        window_size.width += (uint16_t) sidebar_w;
+    }
 
     if (screen->flex_display
             && window_size.width == screen->content_size.width
@@ -1000,6 +1007,7 @@ sc_screen_set_orientation(struct sc_screen *screen,
     set_content_size(screen, new_content_size, true);
 
     screen->orientation = orientation;
+    sc_keymapper_set_orientation(screen->orientation);
     LOGI("Display orientation set to %s", sc_orientation_get_name(orientation));
 
     sc_screen_render(screen, true);
@@ -1160,19 +1168,24 @@ sc_screen_resize_to_fit(struct sc_screen *screen) {
     }
 
     struct sc_size window_size = sc_screen_get_window_size(screen);
+    int sidebar_w = sc_ui_get_sidebar_width();
 
     if (screen->render_fit == SC_RENDER_FIT_UNSCALED) {
         struct sc_size content_size = screen->content_size;
+        struct sc_size target_size = content_size;
+        if (sidebar_w > 0 && target_size.width <= UINT16_MAX - (uint16_t) sidebar_w) {
+            target_size.width += (uint16_t) sidebar_w;
+        }
         set_aspect_ratio(screen, content_size);
-        sc_screen_set_window_size(screen, content_size);
+        sc_screen_set_window_size(screen, target_size);
 
         float x_offset = 0;
-        if (content_size.width < window_size.width) {
-            x_offset = (window_size.width - content_size.width) / 2.f;
+        if (target_size.width < window_size.width) {
+            x_offset = (window_size.width - target_size.width) / 2.f;
         }
         float y_offset = 0;
-        if (content_size.height < window_size.height) {
-            y_offset = (window_size.height - content_size.height) / 2.f;
+        if (target_size.height < window_size.height) {
+            y_offset = (window_size.height - target_size.height) / 2.f;
         }
         assert(x_offset >= 0 && y_offset >= 0);
         if (x_offset || y_offset) {
@@ -1186,16 +1199,23 @@ sc_screen_resize_to_fit(struct sc_screen *screen) {
             sc_sdl_set_window_position(screen->window, pos);
         }
 
-        LOGD("Resized to content size: %ux%u", content_size.width,
-                                               content_size.height);
+        LOGD("Resized to content size: %ux%u", target_size.width,
+                                               target_size.height);
         return;
     }
 
     assert(screen->render_fit == SC_RENDER_FIT_LETTERBOX);
 
+    struct sc_size avail_size = window_size;
+    if (sidebar_w > 0 && avail_size.width > (uint16_t) (sidebar_w + 64)) {
+        avail_size.width -= (uint16_t) sidebar_w;
+    }
     struct sc_size optimal_size =
-        sc_screen_get_optimal_size(screen, window_size, screen->content_size,
+        sc_screen_get_optimal_size(screen, avail_size, screen->content_size,
                                    false);
+    if (sidebar_w > 0 && optimal_size.width <= UINT16_MAX - (uint16_t) sidebar_w) {
+        optimal_size.width += (uint16_t) sidebar_w;
+    }
 
     // Center the window related to the device screen
     assert(optimal_size.width <= window_size.width);
@@ -1227,10 +1247,15 @@ sc_screen_resize_to_pixel_perfect(struct sc_screen *screen) {
     }
 
     struct sc_size content_size = screen->content_size;
+    struct sc_size target_size = content_size;
+    int sidebar_w = sc_ui_get_sidebar_width();
+    if (sidebar_w > 0 && target_size.width <= UINT16_MAX - (uint16_t) sidebar_w) {
+        target_size.width += (uint16_t) sidebar_w;
+    }
     set_aspect_ratio(screen, content_size);
-    sc_screen_set_window_size(screen, content_size);
-    LOGD("Resized to pixel-perfect: %ux%u", content_size.width,
-                                            content_size.height);
+    sc_screen_set_window_size(screen, target_size);
+    LOGD("Resized to pixel-perfect: %ux%u", target_size.width,
+                                            target_size.height);
 }
 
 static void

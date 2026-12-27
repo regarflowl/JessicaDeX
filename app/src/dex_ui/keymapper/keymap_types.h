@@ -43,6 +43,8 @@ struct KeyMapNode {
     KeyBinding key;
     NormPos pos;
     bool switch_map = false;
+    bool drag_fire = false;
+    bool has_drag_fire = false;
 
     // ClickMulti
     std::vector<ClickMultiItem> click_nodes;

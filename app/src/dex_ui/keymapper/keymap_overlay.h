@@ -16,6 +16,9 @@ void render_keymap_overlay(const KeyMapProfile &profile,
 
 void render_crosshair(const SDL_FRect &video_rect, const UiConfig &cfg);
 
+// Shared SteerWheel visual radius in pixels (used by both Overlay and Editor)
+float steer_wheel_radius_px(const KeyMapNode &n, const SDL_FRect &video_rect);
+
 // Shared accent palette colors (0=Amber, 1=Cobalt, 2=Emerald, 3=Crimson, 4=Violet)
 void get_accent_rgb(int palette_idx, uint8_t &r, uint8_t &g, uint8_t &b,
                     uint8_t &hr, uint8_t &hg, uint8_t &hb);

@@ -6,6 +6,7 @@
 extern "C" {
 #include "android/input.h"
 #include "coords.h"
+#include "options.h"
 struct sc_controller;
 struct sc_control_msg;
 bool sc_controller_push_msg(struct sc_controller *controller,
@@ -32,9 +33,12 @@ public:
                     uint64_t pointer_id,
                     float norm_x, float norm_y,
                     struct sc_size frame_size,
-                    float pressure);
+                    float pressure,
+                    enum sc_orientation orientation = SC_ORIENTATION_0);
 
-    void release_all(struct sc_controller *ctrl, struct sc_size frame_size);
+    void release_all(struct sc_controller *ctrl,
+                     struct sc_size frame_size,
+                     enum sc_orientation orientation = SC_ORIENTATION_0);
 
 private:
     struct Slot {

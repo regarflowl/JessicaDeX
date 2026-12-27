@@ -41,6 +41,13 @@ void KeymapperEngine::set_frame_size(struct sc_size frame_size) {
     frame_size_ = frame_size;
 }
 
+void KeymapperEngine::set_orientation(enum sc_orientation orientation) {
+    if (orientation_ != orientation) {
+        release_all_inputs();
+        orientation_ = orientation;
+    }
+}
+
 void KeymapperEngine::destroy() {
     release_all_inputs();
     window_ = nullptr;
@@ -98,13 +105,13 @@ void KeymapperEngine::ensure_mouse_look_down() {
     if (mouse_look_pid_ == 0) return;
     mouse_look_pos_ = anchor;
     pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, mouse_look_pid_,
-                     mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 1.0f);
+                     mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 1.0f, orientation_);
 }
 
 void KeymapperEngine::release_mouse_look() {
     if (mouse_look_pid_ != 0) {
         pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, mouse_look_pid_,
-                         mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 0.0f);
+                         mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 0.0f, orientation_);
         pool_.release(mouse_look_pid_);
         mouse_look_pid_ = 0;
     }
@@ -141,8 +148,9 @@ void KeymapperEngine::release_all_inputs() {
     steer_states_.clear();
     drag_tasks_.clear();
     multi_tasks_.clear();
+    pulse_tasks_.clear();
     if (controller_) {
-        pool_.release_all(controller_, frame_size_);
+        pool_.release_all(controller_, frame_size_, orientation_);
     } else {
         pool_.reset();
     }
@@ -209,10 +217,21 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
     }
 
     switch (event.type) {
-        case SDL_EVENT_KEY_DOWN:
-            return handle_key(event.key.key, true, event.key.repeat);
-        case SDL_EVENT_KEY_UP:
-            return handle_key(event.key.key, false, false);
+        case SDL_EVENT_KEY_DOWN: {
+            bool consumed = handle_key(event.key.key, true, event.key.repeat);
+            // Block Alt+<key> scrcpy shortcuts (Alt+F/O/H/B) while Aim Lock or Free-Look is active
+            if (!consumed && (mouse_locked_ || small_eyes_active_) && (event.key.mod & SDL_KMOD_ALT) != 0) {
+                return true;
+            }
+            return consumed;
+        }
+        case SDL_EVENT_KEY_UP: {
+            bool consumed = handle_key(event.key.key, false, false);
+            if (!consumed && (mouse_locked_ || small_eyes_active_) && (event.key.mod & SDL_KMOD_ALT) != 0) {
+                return true;
+            }
+            return consumed;
+        }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             return handle_mouse_button(event.button.button, true);
         case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -225,6 +244,93 @@ bool KeymapperEngine::process_event(const SDL_Event &event) {
         default:
             return false;
     }
+}
+
+void KeymapperEngine::release_click_node(size_t idx) {
+    auto it = active_clicks_.find(idx);
+    if (it == active_clicks_.end()) {
+        return;
+    }
+    NormPos up_pos = (it->second == drag_fire_pid_) ? drag_fire_pos_ : profile_.nodes[idx].pos;
+    if (it->second == drag_fire_pid_) {
+        drag_fire_pid_ = 0;
+    }
+    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->second,
+                     up_pos.x, up_pos.y, frame_size_, 0.0f, orientation_);
+    pool_.release(it->second);
+    active_clicks_.erase(it);
+}
+
+bool KeymapperEngine::trigger_node_action(size_t idx, bool down, bool repeat,
+                                          bool is_mouse_evt, uint8_t mouse_btn) {
+    if (repeat) return true;
+    const auto &node = profile_.nodes[idx];
+
+    if (node.type == NodeType::Click) {
+        if (down) {
+            if (active_clicks_.find(idx) == active_clicks_.end()) {
+                bool use_drag_fire = false;
+                if (is_mouse_evt && mouse_locked_ && profile_.mouse_move_map.enabled) {
+                    if (node.has_drag_fire) {
+                        use_drag_fire = node.drag_fire;
+                    } else {
+                        use_drag_fire = (mouse_btn == SDL_BUTTON_LEFT && node.pos.x >= 0.5f);
+                    }
+                }
+                if (use_drag_fire) {
+                    // Lift separate camera finger so drag-fire owns camera drag
+                    release_mouse_look();
+                }
+                uint64_t pid = pool_.alloc();
+                if (pid != 0) {
+                    active_clicks_[idx] = pid;
+                    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
+                                     node.pos.x, node.pos.y, frame_size_, 1.0f, orientation_);
+                    if (use_drag_fire) {
+                        drag_fire_pid_ = pid;
+                        drag_fire_pos_ = node.pos;
+                    }
+                }
+            }
+            if (node.switch_map && mouse_locked_) {
+                set_mouse_locked(false);
+            }
+        } else {
+            release_click_node(idx);
+        }
+    } else if (node.type == NodeType::ClickTwice) {
+        // Hold-to-toggle (tap on press AND tap on release) with >=25ms hold so games register it
+        uint64_t pid = pool_.alloc();
+        if (pid != 0) {
+            pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
+                             node.pos.x, node.pos.y, frame_size_, 1.0f, orientation_);
+            PulseTapTask task;
+            task.pointer_id = pid;
+            task.pos = node.pos;
+            task.up_at_ms = SDL_GetTicks() + 25;
+            pulse_tasks_.push_back(task);
+        }
+    } else if (node.type == NodeType::ClickMulti && down && !node.click_nodes.empty()) {
+        MultiTapTask task;
+        task.items = node.click_nodes;
+        task.step_base_ms = SDL_GetTicks();
+        multi_tasks_.push_back(std::move(task));
+    } else if (node.type == NodeType::Drag && down) {
+        uint64_t pid = pool_.alloc();
+        if (pid != 0) {
+            DragTask task;
+            task.pointer_id = pid;
+            task.start = node.start_pos;
+            task.end = node.end_pos;
+            task.start_ms = SDL_GetTicks();
+            float spd = std::max(0.1f, node.drag_speed);
+            task.duration_ms = static_cast<uint64_t>(std::clamp(160.0f / spd, 30.0f, 600.0f));
+            pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
+                             task.start.x, task.start.y, frame_size_, 1.0f, orientation_);
+            drag_tasks_.push_back(task);
+        }
+    }
+    return true;
 }
 
 bool KeymapperEngine::handle_key(SDL_Keycode key, bool down, bool repeat) {
@@ -276,81 +382,29 @@ bool KeymapperEngine::handle_key(SDL_Keycode key, bool down, bool repeat) {
             continue;
         }
         consumed = true;
-        if (repeat) continue;
-
-        if (node.type == NodeType::Click) {
-            if (down) {
-                if (active_clicks_.find(i) == active_clicks_.end()) {
-                    uint64_t pid = pool_.alloc();
-                    if (pid != 0) {
-                        active_clicks_[i] = pid;
-                        pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
-                                         node.pos.x, node.pos.y, frame_size_, 1.0f);
-                    }
-                }
-                if (node.switch_map && mouse_locked_) {
-                    set_mouse_locked(false);
-                }
-            } else {
-                auto it = active_clicks_.find(i);
-                if (it != active_clicks_.end()) {
-                    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->second,
-                                     node.pos.x, node.pos.y, frame_size_, 0.0f);
-                    pool_.release(it->second);
-                    active_clicks_.erase(it);
-                }
-            }
-        } else if (node.type == NodeType::ClickTwice) {
-            uint64_t pid = pool_.alloc();
-            if (pid != 0) {
-                pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
-                                 node.pos.x, node.pos.y, frame_size_, 1.0f);
-                pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, pid,
-                                 node.pos.x, node.pos.y, frame_size_, 0.0f);
-                pool_.release(pid);
-            }
-        } else if (node.type == NodeType::ClickMulti && down && !node.click_nodes.empty()) {
-            MultiTapTask task;
-            task.items = node.click_nodes;
-            task.start_ms = SDL_GetTicks();
-            multi_tasks_.push_back(std::move(task));
-        } else if (node.type == NodeType::Drag && down) {
-            uint64_t pid = pool_.alloc();
-            if (pid != 0) {
-                DragTask task;
-                task.pointer_id = pid;
-                task.start = node.start_pos;
-                task.end = node.end_pos;
-                task.start_ms = SDL_GetTicks();
-                float spd = std::max(0.1f, node.drag_speed);
-                task.duration_ms = static_cast<uint64_t>(std::clamp(160.0f / spd, 30.0f, 600.0f));
-                pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
-                                 task.start.x, task.start.y, frame_size_, 1.0f);
-                drag_tasks_.push_back(task);
-            }
-        }
+        trigger_node_action(i, down, repeat, false, 0);
     }
     return consumed;
 }
 
 bool KeymapperEngine::handle_mouse_button(uint8_t button, bool down) {
-    // Always process button releases for active clicks so fingers never stick down
+    // Always process button releases for active clicks/steer so fingers never stick down
     if (!mouse_locked_) {
         if (!down) {
             for (size_t i = 0; i < profile_.nodes.size(); ++i) {
                 const auto &node = profile_.nodes[i];
-                if (node.type == NodeType::Click && matches_mouse(node.key, button)) {
-                    auto it = active_clicks_.find(i);
-                    if (it != active_clicks_.end()) {
-                        NormPos up_pos = (it->second == drag_fire_pid_) ? drag_fire_pos_ : node.pos;
-                        if (it->second == drag_fire_pid_) {
-                            drag_fire_pid_ = 0;
-                        }
-                        pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->second,
-                                         up_pos.x, up_pos.y, frame_size_, 0.0f);
-                        pool_.release(it->second);
-                        active_clicks_.erase(it);
+                if (node.type == NodeType::SteerWheel) {
+                    auto it = steer_states_.find(i);
+                    if (it != steer_states_.end()) {
+                        bool hit = false;
+                        if (matches_mouse(node.up_key, button))    { it->second.up = false; hit = true; }
+                        if (matches_mouse(node.down_key, button))  { it->second.down = false; hit = true; }
+                        if (matches_mouse(node.left_key, button))  { it->second.left = false; hit = true; }
+                        if (matches_mouse(node.right_key, button)) { it->second.right = false; hit = true; }
+                        if (hit) update_steer_wheel(i);
                     }
+                } else if (node.type == NodeType::Click && matches_mouse(node.key, button)) {
+                    release_click_node(i);
                 }
             }
         }
@@ -364,47 +418,37 @@ bool KeymapperEngine::handle_mouse_button(uint8_t button, bool down) {
         return true;
     }
 
+    if (profile_.mouse_move_map.enabled &&
+        profile_.mouse_move_map.small_eyes.enabled &&
+        matches_mouse(profile_.mouse_move_map.small_eyes.key, button)) {
+        if (small_eyes_active_ != down) {
+            release_mouse_look();
+            small_eyes_active_ = down;
+        }
+        return true;
+    }
+
     bool consumed = false;
     for (size_t i = 0; i < profile_.nodes.size(); ++i) {
         const auto &node = profile_.nodes[i];
+        if (node.type == NodeType::SteerWheel) {
+            bool hit = false;
+            auto &st = steer_states_[i];
+            if (matches_mouse(node.up_key, button))    { st.up = down; hit = true; }
+            if (matches_mouse(node.down_key, button))  { st.down = down; hit = true; }
+            if (matches_mouse(node.left_key, button))  { st.left = down; hit = true; }
+            if (matches_mouse(node.right_key, button)) { st.right = down; hit = true; }
+            if (hit) {
+                update_steer_wheel(i);
+                consumed = true;
+            }
+            continue;
+        }
         if (!matches_mouse(node.key, button)) {
             continue;
         }
         consumed = true;
-        if (node.type == NodeType::Click) {
-            if (down) {
-                if (active_clicks_.find(i) == active_clicks_.end()) {
-                    bool is_right_fire = (button == SDL_BUTTON_LEFT && node.pos.x >= 0.5f &&
-                                          profile_.mouse_move_map.enabled);
-                    if (is_right_fire) {
-                        // Lift separate camera finger so right-side Fire owns camera drag (Free Fire / FPS)
-                        release_mouse_look();
-                    }
-                    uint64_t pid = pool_.alloc();
-                    if (pid != 0) {
-                        active_clicks_[i] = pid;
-                        pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
-                                         node.pos.x, node.pos.y, frame_size_, 1.0f);
-                        if (is_right_fire) {
-                            drag_fire_pid_ = pid;
-                            drag_fire_pos_ = node.pos;
-                        }
-                    }
-                }
-            } else {
-                auto it = active_clicks_.find(i);
-                if (it != active_clicks_.end()) {
-                    NormPos up_pos = (it->second == drag_fire_pid_) ? drag_fire_pos_ : node.pos;
-                    if (it->second == drag_fire_pid_) {
-                        drag_fire_pid_ = 0;
-                    }
-                    pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->second,
-                                     up_pos.x, up_pos.y, frame_size_, 0.0f);
-                    pool_.release(it->second);
-                    active_clicks_.erase(it);
-                }
-            }
-        }
+        trigger_node_action(i, down, false, true, button);
     }
     return consumed || mouse_locked_;
 }
@@ -455,7 +499,7 @@ void KeymapperEngine::flush_mouse_look(uint64_t now_ms) {
         drag_fire_pos_.x = std::clamp(drag_fire_pos_.x + dx, 0.02f, 0.98f);
         drag_fire_pos_.y = std::clamp(drag_fire_pos_.y + dy, 0.02f, 0.98f);
         pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, drag_fire_pid_,
-                         drag_fire_pos_.x, drag_fire_pos_.y, frame_size_, 1.0f);
+                         drag_fire_pos_.x, drag_fire_pos_.y, frame_size_, 1.0f, orientation_);
         return;
     }
 
@@ -483,7 +527,7 @@ void KeymapperEngine::flush_mouse_look(uint64_t now_ms) {
         pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, mouse_look_pid_,
                          std::clamp(mouse_look_pos_.x, 0.02f, 0.98f),
                          std::clamp(mouse_look_pos_.y, 0.02f, 0.98f),
-                         frame_size_, 0.0f);
+                         frame_size_, 0.0f, orientation_);
         pool_.release(mouse_look_pid_);
         mouse_look_pid_ = 0;
         look_recenter_at_ms_ = now_ms + 8;
@@ -496,7 +540,7 @@ void KeymapperEngine::flush_mouse_look(uint64_t now_ms) {
     mouse_look_pos_.x = nx;
     mouse_look_pos_.y = ny;
     pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, mouse_look_pid_,
-                     mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 1.0f);
+                     mouse_look_pos_.x, mouse_look_pos_.y, frame_size_, 1.0f, orientation_);
 }
 
 void KeymapperEngine::update_steer_wheel(size_t idx) {
@@ -523,13 +567,13 @@ void KeymapperEngine::update_steer_wheel(size_t idx) {
             st.pointer_id = pool_.alloc();
             if (st.pointer_id == 0) return;
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, st.pointer_id,
-                             node.center_pos.x, node.center_pos.y, frame_size_, 1.0f);
+                             node.center_pos.x, node.center_pos.y, frame_size_, 1.0f, orientation_);
         }
         pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, st.pointer_id,
-                         node.center_pos.x + vx, node.center_pos.y + vy, frame_size_, 1.0f);
+                         node.center_pos.x + vx, node.center_pos.y + vy, frame_size_, 1.0f, orientation_);
     } else if (st.pointer_id != 0) {
         pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, st.pointer_id,
-                         node.center_pos.x, node.center_pos.y, frame_size_, 0.0f);
+                         node.center_pos.x, node.center_pos.y, frame_size_, 0.0f, orientation_);
         pool_.release(st.pointer_id);
         st.pointer_id = 0;
     }
@@ -562,38 +606,52 @@ void KeymapperEngine::tick() {
         float t = static_cast<float>(now - it->start_ms) / static_cast<float>(it->duration_ms);
         if (t >= 1.0f) {
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, it->pointer_id,
-                             it->end.x, it->end.y, frame_size_, 1.0f);
+                             it->end.x, it->end.y, frame_size_, 1.0f, orientation_);
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->pointer_id,
-                             it->end.x, it->end.y, frame_size_, 0.0f);
+                             it->end.x, it->end.y, frame_size_, 0.0f, orientation_);
             pool_.release(it->pointer_id);
             it = drag_tasks_.erase(it);
         } else {
             float x = it->start.x + (it->end.x - it->start.x) * t;
             float y = it->start.y + (it->end.y - it->start.y) * t;
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_MOVE, it->pointer_id,
-                             x, y, frame_size_, 1.0f);
+                             x, y, frame_size_, 1.0f, orientation_);
             ++it;
         }
     }
 
-    // Update multi-tap sequences
+    // Update pulse taps (ClickTwice min hold >=25ms)
+    for (auto it = pulse_tasks_.begin(); it != pulse_tasks_.end();) {
+        if (now >= it->up_at_ms) {
+            pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->pointer_id,
+                             it->pos.x, it->pos.y, frame_size_, 0.0f, orientation_);
+            pool_.release(it->pointer_id);
+            it = pulse_tasks_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Update multi-tap sequences (sequential relative delay per step)
     for (auto it = multi_tasks_.begin(); it != multi_tasks_.end();) {
         if (it->active_pid != 0 && now >= it->up_at_ms) {
             pool_.send_touch(controller_, AMOTION_EVENT_ACTION_UP, it->active_pid,
-                             it->active_pos.x, it->active_pos.y, frame_size_, 0.0f);
+                             it->active_pos.x, it->active_pos.y, frame_size_, 0.0f, orientation_);
             pool_.release(it->active_pid);
             it->active_pid = 0;
+            it->step_base_ms = now;
         }
         if (it->active_pid == 0 && it->next_idx < it->items.size()) {
             const auto &item = it->items[it->next_idx];
-            if (now >= it->start_ms + static_cast<uint64_t>(item.delay_ms)) {
+            uint64_t delay = item.delay_ms > 0 ? static_cast<uint64_t>(item.delay_ms) : 0;
+            if (now >= it->step_base_ms + delay) {
                 uint64_t pid = pool_.alloc();
                 if (pid != 0) {
                     it->active_pid = pid;
                     it->active_pos = item.pos;
                     it->up_at_ms = now + 25;
                     pool_.send_touch(controller_, AMOTION_EVENT_ACTION_DOWN, pid,
-                                     item.pos.x, item.pos.y, frame_size_, 1.0f);
+                                     item.pos.x, item.pos.y, frame_size_, 1.0f, orientation_);
                 }
                 ++it->next_idx;
             }
@@ -626,7 +684,11 @@ bool KeymapperEngine::get_steer_offset(size_t node_idx, float &dx, float &dy) co
 }
 
 bool KeymapperEngine::has_active_tasks() const {
-    return !drag_tasks_.empty() || !multi_tasks_.empty();
+    return !drag_tasks_.empty() || !multi_tasks_.empty() || !pulse_tasks_.empty();
+}
+
+bool KeymapperEngine::needs_fast_tick() const {
+    return enabled_ && !paused_ && !user_paused_ && (mouse_locked_ || has_active_tasks());
 }
 
 } // namespace dex_km
@@ -641,6 +703,10 @@ void sc_keymapper_set_frame_size(struct sc_size frame_size) {
     dex_km::KeymapperEngine::instance().set_frame_size(frame_size);
 }
 
+void sc_keymapper_set_orientation(enum sc_orientation orientation) {
+    dex_km::KeymapperEngine::instance().set_orientation(orientation);
+}
+
 bool sc_keymapper_process_event(const SDL_Event *event) {
     if (!event) return false;
     return dex_km::KeymapperEngine::instance().process_event(*event);
@@ -648,6 +714,10 @@ bool sc_keymapper_process_event(const SDL_Event *event) {
 
 void sc_keymapper_tick(void) {
     dex_km::KeymapperEngine::instance().tick();
+}
+
+bool sc_keymapper_needs_fast_tick(void) {
+    return dex_km::KeymapperEngine::instance().needs_fast_tick();
 }
 
 void sc_keymapper_release_all(void) {

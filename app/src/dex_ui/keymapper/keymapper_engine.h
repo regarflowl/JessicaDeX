@@ -19,6 +19,7 @@ public:
 
     void init(SDL_Window *window, struct sc_controller *controller);
     void set_frame_size(struct sc_size frame_size);
+    void set_orientation(enum sc_orientation orientation);
     void destroy();
 
     bool enabled() const { return enabled_; }
@@ -47,6 +48,7 @@ public:
     bool is_node_active(size_t node_idx) const;
     bool get_steer_offset(size_t node_idx, float &dx, float &dy) const;
     bool has_active_tasks() const;
+    bool needs_fast_tick() const;
 
 private:
     KeymapperEngine() = default;
@@ -58,6 +60,8 @@ private:
     bool handle_key(SDL_Keycode key, bool down, bool repeat);
     bool handle_mouse_button(uint8_t button, bool down);
     bool handle_mouse_motion(float xrel, float yrel);
+    bool trigger_node_action(size_t idx, bool down, bool repeat, bool is_mouse_evt, uint8_t mouse_btn);
+    void release_click_node(size_t idx);
 
     void update_steer_wheel(size_t idx);
     void ensure_mouse_look_down();
@@ -86,15 +90,22 @@ private:
     struct MultiTapTask {
         std::vector<ClickMultiItem> items;
         size_t next_idx = 0;
-        uint64_t start_ms = 0;
+        uint64_t step_base_ms = 0;
         uint64_t active_pid = 0;
         uint64_t up_at_ms = 0;
         NormPos active_pos;
     };
 
+    struct PulseTapTask {
+        uint64_t pointer_id = 0;
+        NormPos pos;
+        uint64_t up_at_ms = 0;
+    };
+
     SDL_Window *window_ = nullptr;
     struct sc_controller *controller_ = nullptr;
     struct sc_size frame_size_ = {0, 0};
+    enum sc_orientation orientation_ = SC_ORIENTATION_0;
 
     bool enabled_ = false;
     bool paused_ = false;
@@ -126,6 +137,7 @@ private:
 
     std::vector<DragTask> drag_tasks_;
     std::vector<MultiTapTask> multi_tasks_;
+    std::vector<PulseTapTask> pulse_tasks_;
 };
 
 } // namespace dex_km

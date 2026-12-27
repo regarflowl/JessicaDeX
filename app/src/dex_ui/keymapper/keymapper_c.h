@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include "coords.h"
+#include "options.h"
 
 struct sc_controller;
 
@@ -14,8 +15,10 @@ extern "C" {
 
 void sc_keymapper_init(SDL_Window *window, struct sc_controller *controller);
 void sc_keymapper_set_frame_size(struct sc_size frame_size);
+void sc_keymapper_set_orientation(enum sc_orientation orientation);
 bool sc_keymapper_process_event(const SDL_Event *event);
 void sc_keymapper_tick(void);
+bool sc_keymapper_needs_fast_tick(void);
 void sc_keymapper_release_all(void);
 void sc_keymapper_destroy(void);
 

@@ -34,6 +34,50 @@ static float dist2(const ImVec2 &a, const ImVec2 &b) {
     return dx * dx + dy * dy;
 }
 
+static bool validate_profile_name(const std::string &raw, std::string &clean_out, bool is_id, std::string &err_out) {
+    size_t start = 0;
+    while (start < raw.size() && (raw[start] == ' ' || raw[start] == '\t')) ++start;
+    size_t end = raw.size();
+    while (end > start && (raw[end - 1] == ' ' || raw[end - 1] == '\t')) --end;
+    std::string nm = raw.substr(start, end - start);
+    if (nm.empty()) {
+        nm = "custom_profile";
+    }
+    if (nm.size() > 64) {
+        err_out = is_id ? "Nama profil maksimal 64 karakter" : "Profile name max 64 characters";
+        return false;
+    }
+    if (nm == "." || nm == ".." || nm.find("..") != std::string::npos || nm.back() == '.') {
+        err_out = is_id ? "Nama tidak boleh mengandung '..' atau diakhiri titik" : "Name cannot contain '..' or end with '.'";
+        return false;
+    }
+    for (unsigned char c : nm) {
+        if (c < 0x20 || c == '\\' || c == '/' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            err_out = is_id ? "Karakter ilegal: \\ / : * ? \" < > |" : "Illegal character: \\ / : * ? \" < > |";
+            return false;
+        }
+    }
+    std::string upper;
+    upper.reserve(nm.size());
+    for (unsigned char c : nm) {
+        upper.push_back((c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : static_cast<char>(c));
+    }
+    static const char *kReserved[] = {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+    for (const char *r : kReserved) {
+        if (upper == r) {
+            err_out = is_id ? "Nama perangkat Windows tidak diizinkan" : "Reserved Windows device name";
+            return false;
+        }
+    }
+    clean_out = nm;
+    return true;
+}
+
 } // namespace
 
 void KeymapEditor::open(const KeyMapProfile &profile) {
@@ -183,7 +227,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                     const auto &n = draft_.nodes[i];
                     if (n.type == NodeType::SteerWheel) {
                         ImVec2 c = norm_to_px(n.center_pos, video_rect);
-                        float r = std::max(24.0f, 0.5f * (n.left_offset + n.right_offset) * video_rect.w);
+                        float r = steer_wheel_radius_px(n, video_rect);
                         ImVec2 handle(c.x + r, c.y);
                         if (dist2(mouse, handle) <= 14.0f * 14.0f) {
                             selected_node_ = i;
@@ -246,8 +290,9 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                             ImVec2 c = norm_to_px(n.center_pos, video_rect);
                             float dist_px = std::sqrt(dist2(mouse, c));
                             float rad = std::clamp(dist_px / std::max(1.0f, video_rect.w), 0.03f, 0.28f);
+                            float aspect = std::clamp(video_rect.w / std::max(1.0f, video_rect.h), 0.4f, 3.0f);
                             n.left_offset = n.right_offset = rad;
-                            n.up_offset = n.down_offset = std::min(0.34f, rad * 1.35f);
+                            n.up_offset = n.down_offset = std::clamp(rad * aspect, 0.03f, 0.45f);
                         } else {
                             n.center_pos = np;
                         }
@@ -305,7 +350,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
 
             if (n.type == NodeType::SteerWheel) {
                 ImVec2 c = norm_to_px(n.center_pos, video_rect);
-                float r = std::max(24.0f, 0.5f * (n.left_offset + n.right_offset) * video_rect.w);
+                float r = steer_wheel_radius_px(n, video_rect);
                 dl->AddCircleFilled(c, r, sel ? IM_COL32(ar, ag, ab, 80) : IM_COL32(23, 25, 30, 120), 40);
                 dl->AddCircle(c, r, bd, 40, sel ? 2.5f : 1.8f);
                 // Interactive resize handle on right edge of WASD wheel
@@ -353,6 +398,9 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             } else {
                 ImVec2 c = norm_to_px(n.pos, video_rect);
                 std::string lbl = binding_label(n.key);
+                if (n.type == NodeType::ClickTwice) {
+                    lbl += " 2x";
+                }
                 float rad = std::max(16.0f, ImGui::CalcTextSize(lbl.c_str()).x * 0.5f + 7.0f);
                 dl->AddCircleFilled(c, rad, bg, 24);
                 dl->AddCircle(c, rad, bd, 24, sel ? 2.5f : 1.5f);
@@ -401,6 +449,14 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
             KeyMapNode n;
             n.type = NodeType::Click;
             n.key = parse_qt_key("Key_F");
+            n.pos = {0.5f, 0.5f};
+            draft_.nodes.push_back(n);
+            selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
+        }
+        if (ImGui::Button("+ Hold-Toggle (2x Tap)", ImVec2(-1, 28))) {
+            KeyMapNode n;
+            n.type = NodeType::ClickTwice;
+            n.key = parse_qt_key("Key_E");
             n.pos = {0.5f, 0.5f};
             draft_.nodes.push_back(n);
             selected_node_ = static_cast<int>(draft_.nodes.size()) - 1;
@@ -487,8 +543,9 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 ImGui::Text("WASD Joystick");
                 float rad = n.left_offset;
                 if (ImGui::SliderFloat("Radius", &rad, 0.03f, 0.28f, "%.2f")) {
+                    float aspect = std::clamp(video_rect.w / std::max(1.0f, video_rect.h), 0.4f, 3.0f);
                     n.left_offset = n.right_offset = rad;
-                    n.up_offset = n.down_offset = std::min(0.34f, rad * 1.35f);
+                    n.up_offset = n.down_offset = std::clamp(rad * aspect, 0.03f, 0.45f);
                 }
                 auto rebind_btn = [&](const char *lbl, RebindTarget t, const KeyBinding &kb) {
                     std::string s = (rebind_target_ == t) ? "Press key..." : (std::string(lbl) + ": " + binding_label(kb));
@@ -528,7 +585,10 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                     }
                 }
             } else {
-                ImGui::Text(n.type == NodeType::Drag ? "Swipe / Drag" : "Tap / Click");
+                const char *type_lbl = (n.type == NodeType::Drag)
+                    ? "Swipe / Drag"
+                    : (n.type == NodeType::ClickTwice ? "Hold-Toggle (2x Tap)" : "Tap / Click");
+                ImGui::Text("%s", type_lbl);
                 std::string btn = (rebind_target_ == RebindTarget::NodeKey)
                                       ? "Press any key..."
                                       : ("Key: " + binding_label(n.key));
@@ -537,6 +597,10 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 }
                 if (n.type == NodeType::Drag) {
                     ImGui::SliderFloat("Speed", &n.drag_speed, 0.2f, 4.0f, "%.1f");
+                } else if (n.type == NodeType::Click) {
+                    if (ImGui::Checkbox(tr("Drag camera on fire", "Geser kamera saat tembak"), &n.drag_fire)) {
+                        n.has_drag_fire = true;
+                    }
                 }
             }
             if (ImGui::Button("Delete Node (Del)", ImVec2(-1, 26))) {
@@ -581,8 +645,13 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
         ImGui::InputText("##ProfName", name_buf_, sizeof(name_buf_));
 
         auto do_save = [&](bool as_new) {
-            std::string nm = name_buf_;
-            if (nm.empty()) nm = "custom_profile";
+            std::string nm;
+            std::string err;
+            if (!validate_profile_name(name_buf_, nm, ui_cfg.language == 1, err)) {
+                status_msg_ = err;
+                return;
+            }
+            std::snprintf(name_buf_, sizeof(name_buf_), "%s", nm.c_str());
             draft_.name = nm;
             fs::path path = get_profiles_dir_path() / path_from_utf8(nm + ".json");
             draft_.file_path = path_to_utf8(path);
@@ -590,7 +659,7 @@ void KeymapEditor::render(const SDL_FRect &video_rect,
                 status_msg_ = as_new ? ("Saved as " + nm + ".json") : ("Saved " + nm + ".json");
                 if (on_saved) on_saved(draft_);
             } else {
-                status_msg_ = "Error: could not write file";
+                status_msg_ = tr("Error: could not write file", "Error: gagal menulis file");
             }
         };
 

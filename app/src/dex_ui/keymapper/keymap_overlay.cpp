@@ -43,6 +43,12 @@ static void draw_dashed_arrow(ImDrawList *dl, const ImVec2 &a, const ImVec2 &b, 
 
 } // namespace
 
+float steer_wheel_radius_px(const KeyMapNode &n, const SDL_FRect &video_rect) {
+    float rx = 0.5f * (n.left_offset + n.right_offset) * video_rect.w;
+    float ry = 0.5f * (n.up_offset + n.down_offset) * video_rect.h;
+    return std::max(24.0f, 0.5f * (rx + ry));
+}
+
 void get_accent_rgb(int palette_idx, uint8_t &r, uint8_t &g, uint8_t &b,
                     uint8_t &hr, uint8_t &hg, uint8_t &hb) {
     static constexpr uint8_t kPal[5][6] = {
@@ -99,9 +105,7 @@ void render_keymap_overlay(const KeyMapProfile &profile,
 
         if (n.type == NodeType::SteerWheel) {
             ImVec2 c = norm_to_screen(n.center_pos, video_rect);
-            float rx = 0.5f * (n.left_offset + n.right_offset) * video_rect.w;
-            float ry = 0.5f * (n.up_offset + n.down_offset) * video_rect.h;
-            float r = std::max(24.0f, 0.5f * (rx + ry));
+            float r = steer_wheel_radius_px(n, video_rect);
 
             dl->AddCircleFilled(c, r, IM_COL32(18, 22, 30, a_bg / 2), 40);
             dl->AddCircle(c, r, active ? col_border_active : col_border, 40, 2.0f);
@@ -141,6 +145,9 @@ void render_keymap_overlay(const KeyMapProfile &profile,
         } else {
             ImVec2 c = norm_to_screen(n.pos, video_rect);
             std::string lbl = binding_label(n.key);
+            if (n.type == NodeType::ClickTwice) {
+                lbl += " 2x";
+            }
             float rad = std::max(15.0f, ImGui::CalcTextSize(lbl.c_str()).x * 0.5f + 7.0f);
             dl->AddCircleFilled(c, rad, active ? col_bg_active : col_bg, 24);
             dl->AddCircle(c, rad, active ? col_border_active : col_border, 24, 1.5f);
